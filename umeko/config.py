@@ -85,6 +85,8 @@ class Settings:
     ui_dir: str | None = None
     serve_ui: bool = True
     replica_mode: bool = False
+    replica_data_volume_id: str | None = None
+    replica_skills_volume_id: str | None = None
 
 
 def normalize_base_path(value: str, setting_name: str = "UMEKO_BASE_PATH") -> str:
@@ -169,6 +171,13 @@ def resolve_env_path(env_path: str | Path | None = None) -> Path:
     return Path(env_path)
 
 
+def load_replica_volume_id(setting_name: str) -> str | None:
+    value = os.getenv(setting_name, "").strip()
+    if value and re.fullmatch(r"[0-9a-f]{32}", value) is None:
+        raise RuntimeError(f"{setting_name} 必须为 32 位小写十六进制卷标识")
+    return value or None
+
+
 def load_settings(env_path: str | Path | None = None, data_root: str | Path | None = None) -> Settings:
     env_path = resolve_env_path(env_path)
     load_dotenv(env_path)
@@ -204,6 +213,8 @@ def load_settings(env_path: str | Path | None = None, data_root: str | Path | No
         ui_dir=ui_dir or None,
         serve_ui=serve_ui in {"true", "1"},
         replica_mode=replica_mode in {"true", "1"},
+        replica_data_volume_id=load_replica_volume_id("UMEKO_REPLICA_DATA_VOLUME_ID"),
+        replica_skills_volume_id=load_replica_volume_id("UMEKO_REPLICA_SKILLS_VOLUME_ID"),
         max_subagent_tool_iterations=max(
             1, int(os.getenv("MAX_SUBAGENT_TOOL_ITERATIONS", "24"))
         ),

@@ -13,7 +13,7 @@ from starlette.background import BackgroundTask
 from .. import __version__
 from ..config import Settings, normalize_base_path
 from ..host.profile import CLOUD_PROFILE, Profile
-from ..host.service import AgentService, SessionState
+from ..host.service import AgentService, SessionState, SessionWorkspaceBusy
 from ..host.storage import Store
 from ..host.identities import IdentityStore, SCOPES
 from ..host.tasks import TaskService
@@ -134,6 +134,11 @@ def create_app(
         settings, data_root, workspace_root=workspace_root, store=store,
         profile=profile, command_runner=command_runner,
     )
+
+    @app.exception_handler(SessionWorkspaceBusy)
+    async def workspace_busy(_request: Request, exc: SessionWorkspaceBusy):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
     app.state.agent_service = service
     app.state.store = store
     app.state.profile = profile
@@ -449,8 +454,8 @@ def create_app(
             raise HTTPException(409, "会话正在执行 Run，暂时不能修改挂载资源")
         try:
             content = (await request.body()).decode("utf-8")
-            return ClientResourceView(**service.create_client_resource(
-                session_id, kind, filename, content
+            return ClientResourceView(**await asyncio.to_thread(
+                service.create_client_resource, session_id, kind, filename, content
             ))
         except UnicodeDecodeError as exc:
             raise HTTPException(400, "资源文件必须使用 UTF-8 编码") from exc
@@ -645,8 +650,8 @@ def create_app(
         if not content:
             raise HTTPException(400, "文件内容不能为空")
         try:
-            saved = service.save_workspace_file(
-                session_id, filename, content, relative_dir=path,
+            saved = await asyncio.to_thread(
+                service.save_workspace_file, session_id, filename, content, relative_dir=path,
                 allow_skills=not bool(getattr(request.state, "temporary_task", None)),
             )
         except ValueError as exc:
@@ -885,7 +890,7 @@ def create_app(
         if not content:
             raise HTTPException(400, "文件内容不能为空")
         try:
-            file_id, path = service.save_file(session_id, filename, content)
+            file_id, path = await asyncio.to_thread(service.save_file, session_id, filename, content)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return FileView(id=file_id, filename=path.name, size=path.stat().st_size)
@@ -995,8 +1000,8 @@ def create_app(
             if not data:
                 continue
             try:
-                saved = service.save_workspace_file(
-                    session.id, upload.filename or "upload.bin", data
+                saved = await asyncio.to_thread(
+                    service.save_workspace_file, session.id, upload.filename or "upload.bin", data
                 )
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
