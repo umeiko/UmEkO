@@ -1,5 +1,6 @@
 """Multi-replica acceptance against isolated PostgreSQL and synthetic model work."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from threading import Barrier, Event
 import time
@@ -13,6 +14,7 @@ from umeko.config import ModelConfig, Settings
 from umeko.host.builtin_skills import ASSETS, restore_missing_builtin_package
 from umeko.host.identities import SCOPES
 from umeko.host.replicas import ReplicaLeaseLost
+from umeko.host.storage import Store
 from umeko.llm import LLMClient
 from umeko.server.app import create_app
 
@@ -114,6 +116,13 @@ def test_cluster_run_sse_cancel_and_workspace_cleanup_cross_replicas(cluster):
             assert ui_b.get(path).json()["id"] == run.id
             assert ui_b.delete(prefix + "/v1/sessions/" + workspace["session_id"]).status_code == 409
             assert second.active_run(workspace["session_id"]).id == run.id
+            workspace_path = prefix + f"/v1/sessions/{sid}/workspace"
+            assert ui_b.post(workspace_path + "/entries", json={
+                "path": "workspace/held.txt", "type": "file",
+            }).status_code == 409
+            assert ui_b.post(workspace_path + "/files", params={"filename": "held.txt"},
+                             content=b"must not write").status_code == 409
+            assert not (second.get_session(sid).root / "workspace" / "held.txt").exists()
             with pytest.raises(ValueError, match="正在运行"):
                 second.task_service.create_workspace_run(task["workspace_token"], "duplicate", [])
             with first.store.connect() as db:
@@ -132,6 +141,86 @@ def test_cluster_run_sse_cancel_and_workspace_cleanup_cross_replicas(cluster):
             assert ui_b.get(temporary + f"/v1/sessions/{sid}/context").json()["message_count"] == 4
         finally:
             finish.set()
+
+
+def test_shared_workspace_uploads_do_not_overwrite_across_replicas(cluster):
+    a, b, _, _, _ = cluster
+    first, second = (app.state.agent_service for app in (a, b))
+    owner = first.store.create_user("concurrent-fixture", "fixture-password")
+    sid = first.create_session(user_id=owner["id"]).id
+    with TestClient(a), TestClient(b), ThreadPoolExecutor(max_workers=2) as pool:
+        barrier = Barrier(2)
+
+        def upload(service, data):
+            barrier.wait(timeout=10)
+            return service.save_workspace_file(sid, "same.txt", data)
+
+        jobs = [pool.submit(upload, service, data) for service, data in ((first, b"first"), (second, b"second"))]
+        files = [job.result(timeout=20) for job in jobs]
+        assert {path.name for path in files} == {"same.txt", "same_1.txt"}
+        assert files[0].read_bytes() == b"first"
+        assert files[1].read_bytes() == b"second"
+
+
+def test_volume_rotation_requires_pinned_marker_and_no_live_owner(tmp_path, test_database_url):
+    if not test_database_url:
+        pytest.skip("PostgreSQL replica integration")
+    settings = Settings(ModelConfig("fixture", "synthetic", "https://unused.invalid"),
+                        database_url=test_database_url, replica_mode=True)
+    root = tmp_path / "data"
+    workspace = tmp_path / "out"
+
+    def make(config=settings):
+        app = create_app(config, data_root=root, workspace_root=workspace)
+        return app.state.agent_service
+
+    original = make()
+    stale = make()
+    marker = root / ".umeko-replica-volume-data"
+    original_id = marker.read_text(encoding="ascii")
+    replacement_id = "a" * 32 if original_id != "a" * 32 else "b" * 32
+    rotary = replace(settings, replica_data_volume_id=replacement_id)
+    store = Store.from_settings(settings, root)
+
+    def registered():
+        with store.connect() as db:
+            return db.execute("SELECT volume_id FROM replica_volumes WHERE name='data'").fetchone()[0]
+
+    original.replicas.start()
+    try:
+        marker.write_text(replacement_id, encoding="ascii")
+        with pytest.raises(RuntimeError, match="停止所有存活副本"):
+            make(rotary)
+        assert registered() == original_id
+    finally:
+        original.replicas.stop()
+
+    with pytest.raises(RuntimeError, match="挂载同一持久化卷"):
+        make()
+    marker.unlink()
+    with pytest.raises(RuntimeError, match="挂载同一持久化卷"):
+        make(rotary)
+    assert not marker.exists()
+    marker.write_text("c" * 32, encoding="ascii")
+    with pytest.raises(RuntimeError, match="挂载同一持久化卷"):
+        make(rotary)
+    assert registered() == original_id
+
+    marker.write_text(replacement_id, encoding="ascii")
+    rotated = make(rotary)
+    rotated.replicas.start()
+    try:
+        assert registered() == replacement_id
+        second = make()
+        second.replicas.start()
+        second.replicas.stop()
+    finally:
+        rotated.replicas.stop()
+
+    marker.write_text(original_id, encoding="ascii")
+    with pytest.raises(RuntimeError, match="挂载同一持久化卷"):
+        stale.replicas.start()
+    assert registered() == replacement_id
 
 
 def test_cluster_only_recovers_expired_owner_and_fences_stale_writes(cluster):

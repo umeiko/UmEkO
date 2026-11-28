@@ -55,6 +55,20 @@ def coordinated_session(method):
     return locked
 
 
+class SessionWorkspaceBusy(RuntimeError):
+    """The shared workspace is owned by an active run."""
+
+
+def coordinated_workspace_write(method):
+    @wraps(method)
+    def locked(self, session_id, *args, **kwargs):
+        with self.session_guard(session_id):
+            if self.replicas and self.active_run(session_id):
+                raise SessionWorkspaceBusy("Session 正在运行，暂时不能修改文件")
+            return method(self, session_id, *args, **kwargs)
+    return locked
+
+
 def _artifact_kind(path: Path) -> str:
     if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
         return "image"
@@ -118,7 +132,10 @@ class AgentService:
         self.replicas = None
         if settings.replica_mode:
             self._replica_skill_root = skill_packs_dir().resolve()
-            self.replicas = ReplicaRuntime(self.store, self.data_root, self._replica_skill_root)
+            self.replicas = ReplicaRuntime(
+                self.store, self.data_root, self._replica_skill_root,
+                data_volume_id=settings.replica_data_volume_id, skills_volume_id=settings.replica_skills_volume_id,
+            )
             self._base_settings = self.replicas.settings(self._base_settings)
         self.settings = resolve_provider_settings(self._base_settings, self.store)
         self.sessions: dict[str, SessionState] = {}
@@ -288,6 +305,7 @@ class AgentService:
             rendered = rendered.replace(source, "当前 Session")
         return rendered
 
+    @coordinated_workspace_write
     def create_workspace_entry(self, session_id: str, relative_path: str, entry_type: str, *, allow_skills: bool = False) -> Path:
         target = self._workspace_path(session_id, relative_path, must_exist=False, allow_root=False, allow_skills=allow_skills)
         guard_skill_write(target)
@@ -303,6 +321,7 @@ class AgentService:
             raise ValueError("不支持的文件类型")
         return target
 
+    @coordinated_workspace_write
     def transfer_workspace_entry(
         self, session_id: str, source_path: str, target_path: str, operation: str, *, allow_skills: bool = False
     ) -> Path:
@@ -312,6 +331,7 @@ class AgentService:
                                           session_id=session_id, path=source_path,
                                           target=target_path, recursive=True, allow_skills=allow_skills)
 
+    @coordinated_workspace_write
     def delete_workspace_entry(self, session_id: str, relative_path: str, *, allow_skills: bool = False) -> None:
         self.operate_session_files("rm", relative_path, session_id=session_id, recursive=True, allow_skills=allow_skills)
 
@@ -341,6 +361,7 @@ class AgentService:
                     session.files[file_id] = destination / tail
         return result
 
+    @coordinated_workspace_write
     def save_workspace_file(
         self, session_id: str, filename: str, content: bytes,
         relative_dir: str = "", *, allow_skills: bool = False,
@@ -380,6 +401,7 @@ class AgentService:
 
     ARCHIVE_SUFFIXES = ARCHIVE_SUFFIXES
 
+    @coordinated_workspace_write
     def extract_archive(self, session_id: str, relative_path: str, *, allow_skills: bool = False) -> Path:
         session = self.get_session(session_id)
         archive = bounded_path(session.root, relative_path,
@@ -1104,6 +1126,7 @@ class AgentService:
         self._validate_resource(path.read_text(encoding="utf-8"))
         return path, clean_name in session.mounted_resources[kind]
 
+    @coordinated_workspace_write
     def create_client_resource(
         self, session_id: str, kind: str, name: str, content: str
     ) -> dict:
@@ -1125,6 +1148,7 @@ class AgentService:
             "builtin": False, "content": content,
         }
 
+    @coordinated_workspace_write
     def generate_client_resource(
         self, session_id: str, kind: str, name: str, description: str
     ) -> dict:
@@ -1139,6 +1163,7 @@ class AgentService:
             "builtin": False, "content": path.read_text(encoding="utf-8"),
         }
 
+    @coordinated_workspace_write
     def delete_client_resource(self, session_id: str, kind: str, name: str) -> None:
         session = self.get_session(session_id)
         path, _ = self.client_resource(session_id, kind, name)
@@ -1153,6 +1178,7 @@ class AgentService:
             path.unlink()
         self._sync_mounted_resources(session)
 
+    @coordinated_workspace_write
     def update_client_resource(
         self,
         session_id: str,
@@ -1212,6 +1238,7 @@ class AgentService:
         except KeyError as exc:
             raise KeyError(f"未知 Run：{run_id}") from exc
 
+    @coordinated_workspace_write
     def save_file(self, session_id: str, filename: str, content: bytes) -> tuple[str, Path]:
         session = self.get_session(session_id)
         file_id = f"file_{uuid.uuid4().hex}"
@@ -1230,6 +1257,7 @@ class AgentService:
         self.store.add_session_file(session_id, file_id, path)
         return file_id, path
 
+    @coordinated_workspace_write
     def attach_workspace_file(self, session_id: str, relative_path: str) -> tuple[str, Path]:
         session = self.get_session(session_id)
         path = self.workspace_file(session_id, relative_path)
