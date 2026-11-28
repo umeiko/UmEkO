@@ -205,7 +205,6 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
     from .ui import mount_ui, render_ui, ui_directory
     ui_dir = ui_directory(settings)
     base_path = normalize_base_path(settings.admin_base_path, "UMEKO_ADMIN_BASE_PATH")
-    public_base = settings.public_url or public_url or "http://127.0.0.1:8000" + settings.base_path
     app = FastAPI(
         title="Umeko Admin",
         root_path=base_path,
@@ -279,8 +278,12 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
         service.identity_store.set_auth_mode(payload.auth_mode)
         return service_access()
 
+    def agent_public_base(slug: str) -> str:
+        base = settings.public_url or public_url or ("http://127.0.0.1:8000" + settings.base_path)
+        return base + "/agent/" + slug
+
     def agent_view(definition):
-        base = public_base + "/agent/" + definition["slug"]
+        base = agent_public_base(definition["slug"])
         return {**definition, "endpoints": {"agent_card": base + "/.well-known/agent-card.json",
                 "a2a": base + "/a2a", "mcp": base + "/mcp", "tasks": base + "/v1/tasks"}}
 
@@ -336,7 +339,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
             definition = service.agent_registry.get(agent_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        base = public_base + "/agent/" + definition["slug"]
+        base = agent_public_base(definition["slug"])
         return {"card": service.agent_card.render(base, service.identity_store.auth_mode(), definition),
                 "public_url": base + "/.well-known/agent-card.json"}
 
