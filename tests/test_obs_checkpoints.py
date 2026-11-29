@@ -310,3 +310,77 @@ def test_attachment_ids_follow_checkpoint_across_local_roots(tmp_path):
     store.rewrite_session_file_paths("sess_attachments", second / "attachments/report.txt", target,
                                      workspace_root=second)
     assert store.session_files("sess_attachments", workspace_root=second) == {"file_one": target}
+
+
+def test_session_handoff_keeps_original_private_trust_outside_execution_tree(tmp_path):
+    from umeko.host.obs_checkpoints import SessionWorkspace
+    from umeko.host.storage import Store
+
+    db = Store(tmp_path / "store.sqlite")
+    user = db.create_user("handoff-owner", "fixture-password")
+    db.save_session("sess_handoff", user["id"], "handoff")
+    objects = InMemoryObjects()
+    source = Checkpoints(SimpleNamespace(store=db, require_owner=lambda db: None), objects)
+    target = Checkpoints(SimpleNamespace(store=db, require_owner=lambda db: None), objects)
+    root_a, trust_a = tmp_path / "a" / "session", tmp_path / "a" / "private"
+    for name in ("workspace", "attachments", "generate", "client"):
+        (root_a / name).mkdir(parents=True)
+    trust_a.mkdir()
+    (root_a / "workspace" / "report.txt").write_bytes(b"committed")
+    (trust_a / "original.json").write_bytes(b"original approval bytes")
+    prepared = SessionWorkspace(source).prepare("sess_handoff", None, root_a, trust_a)
+    revision = source.commit("sess_handoff", None, prepared)
+
+    root_b, trust_b = tmp_path / "b" / "session", tmp_path / "b" / "private"
+    root_b.mkdir(parents=True)
+    (root_b / "scratch.txt").write_bytes(b"abandoned")
+    trust_b.mkdir()
+    (trust_b / "stale.json").write_bytes(b"stale")
+    destination = SessionWorkspace(target)
+    destination.recover("sess_handoff", revision, root_b, trust_b)
+    assert (root_b / "workspace" / "report.txt").read_bytes() == b"committed"
+    assert not (root_b / "scratch.txt").exists()
+    assert {p.name for p in trust_b.iterdir()} == {"original.json"}
+    assert (trust_b / "original.json").read_bytes() == b"original approval bytes"
+    assert not (root_b / "skill_trust").exists()
+
+    objects.data[target._key("sess_handoff", revision.digest)] = b"x" * revision.size
+    with pytest.raises(CheckpointError):
+        destination.recover("sess_handoff", revision, root_b, trust_b)
+    assert (root_b / "workspace" / "report.txt").read_bytes() == b"committed"
+    assert (trust_b / "original.json").read_bytes() == b"original approval bytes"
+
+
+def test_replica_leases_start_on_separate_roots_with_one_object_namespace(tmp_path, test_database_url):
+    if not test_database_url:
+        pytest.skip("PostgreSQL replica integration")
+    from umeko.host.replicas import ReplicaRuntime
+    from umeko.host.storage import Store
+
+    class FixtureObjects:
+        def __init__(self, namespace="a" * 64, available=True):
+            self.namespace, self.available = namespace, available
+
+        def check(self):
+            if not self.available:
+                raise OSError("fixture object service unavailable")
+
+    db = Store(tmp_path / "unused.sqlite", database_url=test_database_url)
+    first = ReplicaRuntime(db, tmp_path / "first-data", tmp_path / "first-skills", object_store=FixtureObjects())
+    second = ReplicaRuntime(db, tmp_path / "second-data", tmp_path / "second-skills", object_store=FixtureObjects())
+    first.start()
+    try:
+        second.start()
+        try:
+            assert first.ready() and second.ready()
+            assert not list(tmp_path.rglob(".umeko-replica-volume-*"))
+            with pytest.raises(RuntimeError, match="does not match"):
+                ReplicaRuntime(db, tmp_path / "c", tmp_path / "k", object_store=FixtureObjects("b" * 64))
+            with pytest.raises(RuntimeError, match="Database is registered"):
+                ReplicaRuntime(db, tmp_path / "c", tmp_path / "k")
+            with pytest.raises(RuntimeError, match="probe failed"):
+                ReplicaRuntime(db, tmp_path / "c", tmp_path / "k", object_store=FixtureObjects(available=False))
+        finally:
+            second.stop()
+    finally:
+        first.stop()

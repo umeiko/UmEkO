@@ -173,6 +173,10 @@ class ObsObjects:
                                 security_token=token, server=endpoint, ssl_verify=ca_file or True,
                                 timeout=20, max_retry_count=1)
         self.bucket, self.prefix = bucket, prefix
+        # Credential rotation does not change the storage identity.
+        self.namespace = hashlib.sha256(
+            f"{endpoint_parts.netloc.lower()}\0{bucket}\0{prefix}".encode()
+        ).hexdigest()
 
     @staticmethod
     def _ok(result, operation):
@@ -316,3 +320,54 @@ class TaskInputs:
         if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
             raise CheckpointError("Staged task input integrity check failed")
         return data
+
+
+class SessionWorkspace:
+    """Move committed snapshots into ordinary private execution paths.
+
+    The host must hold its session guard and exclusively own the local copy
+    while restoring. Read-only protocol requests use a separate projection.
+    """
+
+    _public = ("workspace", "attachments", "generate", "client")
+    _all = (*_public, "skill_trust")
+
+    def __init__(self, checkpoints: Checkpoints):
+        self.checkpoints = checkpoints
+
+    def prepare(self, session_id, expected, root: Path, trust: Path) -> Revision:
+        roots = {name: root / name for name in self._public}
+        roots["skill_trust"] = trust
+        return self.checkpoints.prepare(session_id, expected, roots)
+
+    def recover(self, session_id, revision, root: Path, trust: Path) -> None:
+        """Do not modify either local target until a full bundle is verified."""
+        root.parent.mkdir(parents=True, exist_ok=True)
+        trust.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".umeko-handoff-", dir=root.parent) as temporary:
+            staged = Path(temporary)
+            projection = staged / "projection"
+            self.checkpoints.restore(session_id, revision, projection)
+            if any(not (projection / name).is_dir() for name in self._all):
+                raise CheckpointError("Checkpoint is missing execution or private trust state")
+            private = staged / "incoming-trust"
+            (projection / "skill_trust").rename(private)
+            operations = ((root, staged / "old-workspace", projection),
+                          (trust, staged / "old-trust", private))
+            moved, installed = [], []
+            try:
+                for target, backup, replacement in operations:
+                    if target.exists() or target.is_symlink():
+                        info = _regular(target)
+                        if not stat.S_ISDIR(info.st_mode):
+                            raise CheckpointError("Checkpoint restore target is not a directory")
+                        target.rename(backup)
+                        moved.append((target, backup))
+                    replacement.rename(target)
+                    installed.append((target, replacement))
+            except BaseException:
+                for target, replacement in reversed(installed):
+                    target.rename(replacement)
+                for target, backup in reversed(moved):
+                    backup.rename(target)
+                raise

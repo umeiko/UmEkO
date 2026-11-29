@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 PROCESS_ID = uuid4().hex
 _STAGES = frozenset({
     "settings", "database", "construct", "replica_schema", "replica_schema_probe",
-    "data_volume", "skills_volume", "replica_lease", "scheduler", "monitor",
+    "data_volume", "skills_volume", "object_storage", "replica_lease", "scheduler", "monitor",
     "protocols", "lifespan", "cleanup", "managed",
 })
 _OUTCOMES = frozenset({"begin", "ok", "failed", "ready", "stopped"})
@@ -31,6 +31,7 @@ _CODES = frozenset({
     "unexpected_error", "database_unavailable", "filesystem_error", "cleanup_failed",
     "marker_missing", "marker_invalid", "path_mismatch", "marker_mismatch",
     "registration_missing", "live_leases", "unsafe_rebind",
+    "storage_mode_mismatch", "object_storage_unavailable",
 })
 _FIELDS = ("replica_volumes_exists", "database_alias", "schema_alias", "search_path_alias")
 _ALIAS = re.compile(r"[a-f0-9]{16}")
