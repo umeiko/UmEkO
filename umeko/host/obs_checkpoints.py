@@ -1,6 +1,7 @@
 """OBS checkpoint primitives for instance-local execution (not a filesystem)."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import os
@@ -9,6 +10,7 @@ import re
 import shutil
 import stat
 import tempfile
+import uuid
 from typing import BinaryIO, Protocol
 from urllib.parse import urlsplit
 import zipfile
@@ -119,7 +121,7 @@ def unpack(source: Path, target: Path) -> None:
             if len(archive.infolist()) > _MAX_ENTRIES:
                 raise CheckpointError("Workspace checkpoint has too many paths")
             for entry in archive.infolist():
-                relative = _name(entry.filename.removesuffix("/"))
+                relative = _name(entry.orig_filename.removesuffix("/"))
                 raw = relative.as_posix()
                 folded = raw.casefold()
                 if (folded in seen or len(relative.parts) > 1
@@ -177,7 +179,22 @@ class ObsObjects:
             raise CheckpointError(f"OBS {operation} failed")
 
     def check(self):
-        self._ok(self.client.headBucket(self.bucket), "bucket check")
+        # A successful HEAD only proves that the bucket exists. This mode must
+        # also verify permissions on the actual private object namespace.
+        key = "_health/" + uuid.uuid4().hex
+        payload = os.urandom(32)
+        with tempfile.TemporaryDirectory(prefix="umeko-obs-probe-") as directory:
+            source = Path(directory) / "probe"
+            source.write_bytes(payload)
+            self.put(key, source)
+            try:
+                target = Path(directory) / "readback"
+                with target.open("wb") as output:
+                    self.read(key, output, len(payload))
+                if target.read_bytes() != payload:
+                    raise CheckpointError("OBS probe readback mismatch")
+            finally:
+                self._ok(self.client.deleteObject(self.bucket, f"{self.prefix}/{key}"), "probe cleanup")
 
     def put(self, key, source):
         self._ok(self.client.putFile(self.bucket, f"{self.prefix}/{key}", str(source)), "upload")
@@ -218,14 +235,23 @@ class Checkpoints:
                              (session_id,)).fetchone()
         return Revision(row["revision"], row["digest"], row["size"]) if row else None
 
-    def publish(self, session_id, expected: Revision | None, roots: dict[str, Path]) -> Revision:
+    def prepare(self, session_id, expected: Revision | None, roots: dict[str, Path]) -> Revision:
+        """Upload outside the SQL transaction; a failed transaction leaves no new pointer."""
         with tempfile.TemporaryDirectory(prefix="umeko-checkpoint-") as directory:
             archive = Path(directory) / "checkpoint.zip"
             pack(roots, archive)
             digest, size = _digest(archive), archive.stat().st_size
             if expected is None or (digest, size) != (expected.digest, expected.size):
                 self.objects.put(self._key(session_id, digest), archive)
-        with self.store.connect() as db:
+        return Revision(0 if expected is None else expected.number, digest, size)
+
+    def commit(self, session_id, expected: Revision | None, prepared: Revision, *, connection=None) -> Revision:
+        """Optionally publish in the same transaction as attachment or result metadata."""
+        digest, size = prepared.digest, prepared.size
+        self._key(session_id, digest)
+        if not 0 < size <= _MAX_ARCHIVE_BYTES:
+            raise CheckpointError("Invalid workspace checkpoint size")
+        with (self.store.connect() if connection is None else nullcontext(connection)) as db:
             self.runtime.require_owner(db)
             if expected is None:
                 row = db.execute("""
@@ -241,6 +267,9 @@ class Checkpoints:
             if row is None:
                 raise CheckpointConflict("Workspace checkpoint changed; retry from the committed revision")
             return Revision(row[0], digest, size)
+
+    def publish(self, session_id, expected: Revision | None, roots: dict[str, Path]) -> Revision:
+        return self.commit(session_id, expected, self.prepare(session_id, expected, roots))
 
     def restore(self, session_id, revision: Revision, target: Path):
         if not 0 < revision.size <= _MAX_ARCHIVE_BYTES:

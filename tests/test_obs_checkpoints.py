@@ -1,5 +1,5 @@
-import sqlite3
 from contextlib import contextmanager
+import sqlite3
 from types import SimpleNamespace
 import zipfile
 
@@ -82,6 +82,7 @@ def test_moving_to_new_replica_and_stale_publication(tmp_path):
     connection.execute("INSERT INTO agent_sessions VALUES ('sess_one')")
     connection.commit()
     objects = InMemoryObjects()
+
     def live_owner(_):
         pass
     first = Checkpoints(SimpleNamespace(store=SimpleNamespace(connect=connect), require_owner=live_owner), objects)
@@ -103,3 +104,49 @@ def test_moving_to_new_replica_and_stale_publication(tmp_path):
     with pytest.raises(CheckpointError, match="SHA-256"):
         first.restore("sess_one", new, tmp_path / "corrupt")
     assert not (tmp_path / "corrupt").exists()
+
+
+def test_postgresql_checkpoint_lease_and_atomic_metadata(tmp_path, test_database_url):
+    if not test_database_url:
+        pytest.skip("PostgreSQL checkpoint integration")
+    from umeko.host.replicas import ReplicaLeaseLost, ReplicaRuntime
+    from umeko.host.storage import Store
+
+    store = Store(tmp_path / "unused.sqlite3", database_url=test_database_url)
+    first = ReplicaRuntime(store, tmp_path / "data", tmp_path / "skills")
+    second = ReplicaRuntime(store, tmp_path / "data", tmp_path / "skills")
+    user = store.create_user("obs-checkpoint-fixture", "fixture-password")
+    store.save_session("sess_obs", user["id"], "initial")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "data.txt").write_bytes(b"before")
+    objects = InMemoryObjects()
+    first.start()
+    try:
+        second.start()
+        try:
+            source, destination = Checkpoints(first, objects), Checkpoints(second, objects)
+            rev = source.publish("sess_obs", None, {"workspace": work})
+            (work / "data.txt").write_bytes(b"after")
+            prepared = source.prepare("sess_obs", rev, {"workspace": work})
+            with pytest.raises(ValueError, match="rollback fixture"):
+                with store.connect() as db:
+                    db.execute("UPDATE agent_sessions SET title=? WHERE id=?", ("failed", "sess_obs"))
+                    source.commit("sess_obs", rev, prepared, connection=db)
+                    raise ValueError("rollback fixture")
+            assert store.session_by_id("sess_obs")["title"] == "initial"
+            assert destination.current("sess_obs") == rev
+            first.stop()
+            with pytest.raises(ReplicaLeaseLost):
+                source.commit("sess_obs", rev, prepared)
+            with store.connect() as db:
+                closed = destination.commit("sess_obs", rev, prepared, connection=db)
+                db.execute("UPDATE agent_sessions SET title=? WHERE id=?", ("committed", "sess_obs"))
+            destination.restore("sess_obs", closed, tmp_path / "new-replica")
+            assert (tmp_path / "new-replica/workspace/data.txt").read_bytes() == b"after"
+            assert store.session_by_id("sess_obs")["title"] == "committed"
+        finally:
+            second.stop()
+    finally:
+        if not first._stop.is_set():
+            first.stop()
