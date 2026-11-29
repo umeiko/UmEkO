@@ -39,6 +39,7 @@ from ..images import IMAGE_EXTS, detect_image_format, validate_image
 from .skill_approvals import SkillApprovals, skill_maintenance
 from .skill_scripts import SkillScripts
 from .storage import Store
+from .obs_checkpoints import CheckpointError, Checkpoints, SessionWorkspace
 from .results import MACHINE_RESULTS_PROMPT, SUBMISSION_REMINDER, ResultSubmission
 from .replicas import ReplicaLeaseLost, ReplicaRunManager, ReplicaRuntime
 from .configuration import deployment_defaults, model_from_row, resolve_provider_settings
@@ -66,6 +67,8 @@ def coordinated_workspace_write(method):
         with self.session_guard(session_id):
             if self.replicas and self.active_run(session_id):
                 raise SessionWorkspaceBusy("Session 正在运行，暂时不能修改文件")
+            if self.checkpoints is not None and method.__name__ not in {"save_file", "attach_workspace_file"}:
+                raise SessionWorkspaceBusy("OBS beta 暂不支持此工作区编辑操作；附件上传和运行时写入仍可用")
             return method(self, session_id, *args, **kwargs)
     return locked
 
@@ -120,6 +123,8 @@ class AgentService:
         store: Store | None = None,
         profile: Profile = CLOUD_PROFILE,
         command_runner=None,
+        *,
+        object_store=None,
     ):
         self._base_settings = deployment_defaults(settings)
         self.profile = profile
@@ -131,13 +136,21 @@ class AgentService:
         self.workspace_root.mkdir(parents=True, exist_ok=True)
         self.store = store or Store.from_settings(settings, self.data_root)
         self.replicas = None
+        self.checkpoints = self.session_workspace_storage = None
+        self._workspace_revisions = {}
+        if object_store is not None and not settings.replica_mode:
+            raise ValueError("OBS workspaces require PostgreSQL replica mode")
         if settings.replica_mode:
             self._replica_skill_root = skill_packs_dir().resolve()
             self.replicas = ReplicaRuntime(
                 self.store, self.data_root, self._replica_skill_root,
                 data_volume_id=settings.replica_data_volume_id, skills_volume_id=settings.replica_skills_volume_id,
+                object_store=object_store,
             )
             self._base_settings = self.replicas.settings(self._base_settings)
+            if object_store is not None:
+                self.checkpoints = Checkpoints(self.replicas, object_store)
+                self.session_workspace_storage = SessionWorkspace(self.checkpoints)
         self.settings = resolve_provider_settings(self._base_settings, self.store)
         self.sessions: dict[str, SessionState] = {}
         self._lock = threading.Lock()
@@ -347,6 +360,9 @@ class AgentService:
             if target:
                 self._workspace_path(session_id, target, must_exist=False, allow_root=False, allow_skills=True)
         source = bounded_path(session.root, path, allowed)
+        if self.checkpoints is not None and operation in {"mv", "rm"}:
+            if any(item.is_relative_to(source) for item in session.files.values()):
+                raise ValueError("OBS beta 暂不支持移动或删除已登记的附件")
         result = operate_files(operation, path, target, root=session.root, allowed_roots=allowed,
                                recursive=recursive, overwrite=overwrite, should_cancel=should_cancel)
         if operation in {"mv", "rm"}:
@@ -447,6 +463,16 @@ class AgentService:
         effective = self._agent_vision_settings(effective, agent_snapshot, user_id)
         session_id = _restore_id or f"sess_{uuid.uuid4().hex}"
         root = self.data_root / "users" / user_id / "sessions" / session_id
+        private_trust = self.data_root / "skill_trust" / session_id
+        restored_revision = None
+        if self.checkpoints is not None and _restore_id:
+            restored_revision = self.checkpoints.current(session_id)
+            if restored_revision is None:
+                raise CheckpointError("Session has no committed workspace")
+            if (self._workspace_revisions.get(session_id) != restored_revision
+                    or not root.is_dir() or not private_trust.is_dir()):
+                self.session_workspace_storage.recover(session_id, restored_revision, root, private_trust)
+                self._workspace_revisions[session_id] = restored_revision
         root.mkdir(parents=True, exist_ok=bool(_restore_id))
         (root / "workspace").mkdir(exist_ok=True)
         (root / "attachments").mkdir(exist_ok=True)
@@ -455,13 +481,14 @@ class AgentService:
         target = root / "client" / "skills"
         target.mkdir(parents=True, exist_ok=True)
         migrate_library(target)
-        script_trust = ScriptTrust(target, self.data_root / "skill_trust" / session_id,
+        script_trust = ScriptTrust(target, private_trust,
                                    revocation_check=self.skill_approvals.check_revocations)
         # Skill 分发唯一通道：管理员在管理面「默认 Skill」维护（default_skills 表）。
         # 文件系统 skills/ 目录不再自动播种——是否下发由管理员决定；停用项不下发。
         dispatched = agent_snapshot["dispatched_skills"] if agent_snapshot else self.store.default_skills(enabled_only=True)
         for item in dispatched:
-            self.dispatch_skill(target, script_trust, item["name"], item["content"])
+            if restored_revision is None:
+                self.dispatch_skill(target, script_trust, item["name"], item["content"])
             if parse_skill_pack_text(item["content"]) is not None:
                 builtin_resources["skills"].add(item["name"])
             # Dispatch complete, independent packages; subsequent reads/execution
@@ -602,9 +629,15 @@ class AgentService:
             summary, messages = self.store.context_messages(session_id)
             agent.restore_history(messages, summary)
             # 恢复附件映射：上次会话上传的 file_id → 磁盘文件（失效路径自动剔除）
-            state.files.update(self.store.session_files(session_id))
+            state.files.update(self._attachment_files(state))
         else:
             self.store.save_session(session_id, user_id, title)
+            if self.checkpoints is not None:
+                try:
+                    self._publish_workspace(state)
+                except Exception:
+                    self.evict_session(session_id)
+                    raise
         if agent_snapshot is not None:
             # An agent delivery fixes its disclosed skills; mirror that selection in the UI.
             for name in builtin_resources["skills"]:
@@ -613,7 +646,38 @@ class AgentService:
                     self.store.set_resource_mount(session_id, "skills", name, True)
         return state
 
+    def _attachment_files(self, session):
+        workspace = session.root if self.checkpoints is not None else None
+        return self.store.session_files(session.id, workspace_root=workspace)
+
+    def _publish_workspace(self, session, metadata=None):
+        expected = self._workspace_revisions.get(session.id)
+        try:
+            prepared = self.session_workspace_storage.prepare(
+                session.id, expected, session.root, session.session.script_trust.records,
+            )
+            with self.store.connect() as db:
+                revision = self.checkpoints.commit(session.id, expected, prepared, connection=db)
+                if metadata is not None:
+                    metadata(db)
+            self._workspace_revisions[session.id] = revision
+        except Exception:
+            # The next get_session must discard the modified execution copy.
+            self._workspace_revisions.pop(session.id, None)
+            raise
+
     def get_session(self, session_id: str) -> SessionState:
+        if self.checkpoints is None:
+            return self._get_session(session_id)
+        with self.session_guard(session_id):
+            cached = self.sessions.get(session_id)
+            if cached is not None and not cached.active_run_holder["run"]:
+                pointer = self.checkpoints.current(session_id)
+                if pointer is None or pointer != self._workspace_revisions.get(session_id):
+                    self.evict_session(session_id)
+            return self._get_session(session_id)
+
+    def _get_session(self, session_id: str) -> SessionState:
         try:
             session = self.sessions[session_id]
             if self.replicas:
@@ -621,7 +685,7 @@ class AgentService:
                 if record is None:
                     self.evict_session(session_id)
                     raise KeyError(session_id)
-                session.files = self.store.session_files(session_id)
+                session.files = self._attachment_files(session)
             return session
         except KeyError as exc:
             record = self.store.session_by_id(session_id)
@@ -722,16 +786,26 @@ class AgentService:
                 if session.result_submission and not run.cancel_requested():
                     run.structured_result = session.result_submission.for_run(run.id)
                     reply = run.structured_result["text"]
-                self._save_run_reply(session.id, reply)
+                if self.checkpoints is not None and not run.cancel_requested():
+                    with self.session_guard(session.id):
+                        self._publish_workspace(session, lambda db: self.store.add_message(
+                            session.id, "assistant", reply, connection=db))
+                else:
+                    if self.checkpoints is not None:
+                        self._workspace_revisions.pop(session.id, None)
+                    self._save_run_reply(session.id, reply)
                 if run.cancel_requested():
                     run.finish("cancelled", reply=reply)
                 else:
                     run.finish("completed", reply=reply)
             except ReplicaLeaseLost:
+                self._workspace_revisions.pop(session.id, None)
                 return
             except OperationCancelled:
+                self._workspace_revisions.pop(session.id, None)
                 self._finish_cancelled(session, run)
             except Exception as exc:
+                self._workspace_revisions.pop(session.id, None)
                 run.finish("failed", error=str(exc))
             finally:
                 if session.active_run_holder["run"] is run:
@@ -1265,7 +1339,11 @@ class AgentService:
             counter += 1
         path.write_bytes(content)
         session.files[file_id] = path
-        self.store.add_session_file(session_id, file_id, path)
+        if self.checkpoints is None:
+            self.store.add_session_file(session_id, file_id, path)
+        else:
+            self._publish_workspace(session, lambda db: self.store.add_session_file(
+                session_id, file_id, path, workspace_root=session.root, connection=db))
         return file_id, path
 
     @coordinated_workspace_write
@@ -1274,7 +1352,11 @@ class AgentService:
         path = self.workspace_file(session_id, relative_path)
         file_id = f"file_{uuid.uuid4().hex}"
         session.files[file_id] = path
-        self.store.add_session_file(session_id, file_id, path)
+        if self.checkpoints is None:
+            self.store.add_session_file(session_id, file_id, path)
+        else:
+            self._publish_workspace(session, lambda db: self.store.add_session_file(
+                session_id, file_id, path, workspace_root=session.root, connection=db))
         return file_id, path
 
     def artifacts(self, session_id: str) -> list[dict]:

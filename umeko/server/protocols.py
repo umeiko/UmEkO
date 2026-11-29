@@ -26,6 +26,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from .. import __version__
+from ..host.obs_checkpoints import CheckpointError
 from ..host.tasks import TERMINAL
 from ..host.task_input import MAX_MESSAGE_PARTS, MAX_PROMPT_CHARS, TaskInputError
 from .task_api import TaskFileInput, caller_ip, public_base, task_view
@@ -33,6 +34,8 @@ from .task_api import TaskFileInput, caller_ip, public_base, task_view
 def _mcp_call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
+    except CheckpointError as exc:
+        raise ToolError("任务文件存储暂不可用，请稍后重试") from exc
     except (ValueError, KeyError, PermissionError) as exc:
         raise ToolError(str(exc)) from exc
 

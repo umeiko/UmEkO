@@ -30,7 +30,8 @@ class ReplicaRuntime:
     heartbeat_seconds = 3
 
     def __init__(self, store, data_root: Path, skill_root: Path, *,
-                 data_volume_id: str | None = None, skills_volume_id: str | None = None):
+                 data_volume_id: str | None = None, skills_volume_id: str | None = None,
+                 object_store=None):
         if store.backend != "postgresql":
             raise RuntimeError("UMEKO_REPLICA_MODE 需要 PostgreSQL")
         self.store = store
@@ -41,12 +42,25 @@ class ReplicaRuntime:
         self._held = threading.local()
         self._volumes = (("data", data_root.resolve(), data_volume_id),
                          ("skills", skill_root.resolve(), skills_volume_id))
+        self.object_store = object_store
+        if object_store is not None:
+            if data_volume_id or skills_volume_id:
+                raise StartupFailure("storage_mode_mismatch", "OBS mode cannot register shared volume IDs")
+            with startup_phase("object_storage"):
+                try:
+                    object_store.check()
+                except Exception as exc:
+                    raise StartupFailure("object_storage_unavailable", "OBS startup probe failed") from exc
         with startup_phase("replica_schema"), store.connect() as db:
             db.lock_schema()
             record_replica_schema(db)
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS replica_volumes (
                     name TEXT PRIMARY KEY, path TEXT NOT NULL, volume_id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS replica_object_storage (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    namespace TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS replica_owners (
                     id TEXT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL
@@ -70,9 +84,39 @@ class ReplicaRuntime:
                 );
                 CREATE INDEX IF NOT EXISTS idx_replica_model_calls ON replica_model_calls(model_key,active,id);
             """)
+            self._verify_storage(db, allow_registration=True)
+
+    def _verify_storage(self, db, *, allow_registration):
+        registration = db.execute(
+            "SELECT namespace FROM replica_object_storage WHERE singleton=1",
+        ).fetchone()
+        if self.object_store is None:
+            if registration is not None:
+                raise StartupFailure("storage_mode_mismatch", "Database is registered for OBS replicas")
             for name, root, target_id in self._volumes:
                 with startup_phase(name + "_volume"):
-                    self._verify_volume(db, name, root, target_id=target_id)
+                    self._verify_volume(db, name, root, target_id=target_id, allow_registration=allow_registration)
+            return
+        with startup_phase("object_storage"):
+            namespace = self.object_store.namespace
+            if not isinstance(namespace, str) or len(namespace) != 64 or any(c not in "0123456789abcdef" for c in namespace):
+                raise StartupFailure("storage_mode_mismatch", "Invalid OBS storage namespace identity")
+            if registration is not None:
+                if registration["namespace"] != namespace:
+                    raise StartupFailure("storage_mode_mismatch", "OBS namespace does not match the database")
+                return
+            if not allow_registration:
+                raise StartupFailure("storage_mode_mismatch", "OBS namespace registration is missing")
+            if (db.execute("SELECT 1 FROM replica_volumes LIMIT 1").fetchone()
+                    or db.execute("SELECT 1 FROM agent_sessions LIMIT 1").fetchone()
+                    or db.execute("SELECT 1 FROM replica_owners WHERE expires_at > clock_timestamp() LIMIT 1").fetchone()
+                    or (db.columns("service_tasks") and db.execute("SELECT 1 FROM service_tasks LIMIT 1").fetchone())):
+                raise StartupFailure("storage_mode_mismatch", "Existing data requires an explicit migration to OBS mode")
+            db.execute("INSERT INTO replica_object_storage VALUES(1,?)", (namespace,))
+            # Older replica binaries know only the volume registry. These
+            # reserved rows prevent them from joining the OBS cluster as writers.
+            for name in ("data", "skills"):
+                db.execute("INSERT INTO replica_volumes VALUES(?,?,?)", (name, "!obs-mode", "!obs-mode"))
 
     @staticmethod
     def _verify_volume(db, name: str, root: Path, *, target_id: str | None = None,
@@ -131,9 +175,7 @@ class ReplicaRuntime:
             db.lock_schema()
             # Serialize registration with volume rotation; a constructed but not yet
             # started process must not register against a replaced mount.
-            for name, root, target_id in self._volumes:
-                with startup_phase(name + "_volume"):
-                    self._verify_volume(db, name, root, target_id=target_id, allow_registration=False)
+            self._verify_storage(db, allow_registration=False)
             db.execute("INSERT INTO replica_owners VALUES (?,clock_timestamp()+?*interval '1 second')",
                        (self.id, self.lease_seconds))
         self._thread = threading.Thread(target=self._heartbeat, name="umeko-replica", daemon=True)

@@ -8,7 +8,7 @@ import threading
 import uuid
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ..llm.concurrency import set_model_limit, validate_limit
 from .database import DatabaseIntegrityError, connect_database
@@ -1031,9 +1031,21 @@ class Store:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def add_session_file(self, session_id: str, file_id: str, path: Path) -> None:
-        """登记 file_id → 文件绝对路径，随 Session 持久化。"""
-        with self.connect() as db:
+    @staticmethod
+    def _session_local_path(path: Path, root: Path | None) -> Path:
+        if root is None:
+            return path
+        # Absolute paths on the writer are not portable to another replica.
+        relative = path.resolve().relative_to(root.resolve())
+        if not relative.parts or relative.parts[0] not in {"workspace", "attachments", "generate"}:
+            raise ValueError("Attachment path is outside the portable session roots")
+        return relative
+
+    def add_session_file(self, session_id: str, file_id: str, path: Path, *,
+                         workspace_root: Path | None = None, connection=None) -> None:
+        """Persist an attachment ID with a session-relative path in checkpoint mode."""
+        path = self._session_local_path(path, workspace_root)
+        with (self.connect() if connection is None else nullcontext(connection)) as db:
             exists = db.execute(
                 "SELECT 1 FROM agent_sessions WHERE id=?", (session_id,)
             ).fetchone()
@@ -1046,9 +1058,12 @@ class Store:
                 (file_id, session_id, path.as_posix(), _now()),
             )
 
-    def rewrite_session_file_paths(self, session_id: str, source: Path, target: Path | None) -> None:
+    def rewrite_session_file_paths(self, session_id: str, source: Path, target: Path | None, *,
+                                   workspace_root: Path | None = None, connection=None) -> None:
         """Keep attachment IDs valid after moves; permanently unregister deleted entries."""
-        with self.connect() as db:
+        source = self._session_local_path(source, workspace_root)
+        target = self._session_local_path(target, workspace_root) if target is not None else None
+        with (self.connect() if connection is None else nullcontext(connection)) as db:
             rows = db.execute("SELECT file_id,path FROM session_files WHERE session_id=?", (session_id,)).fetchall()
             for row in rows:
                 try:
@@ -1061,7 +1076,7 @@ class Store:
                     db.execute("UPDATE session_files SET path=? WHERE session_id=? AND file_id=?",
                                ((target / tail).as_posix(), session_id, row["file_id"]))
 
-    def session_files(self, session_id: str) -> dict[str, Path]:
+    def session_files(self, session_id: str, *, workspace_root: Path | None = None) -> dict[str, Path]:
         """恢复 file_id → Path 映射（重建 SessionState 时用）。失效路径自动剔除。"""
         mapping: dict[str, Path] = {}
         with self.connect() as db:
@@ -1071,6 +1086,17 @@ class Store:
             ).fetchall()
         for row in rows:
             p = Path(row["path"])
+            if workspace_root is not None:
+                raw = row["path"]
+                relative = PurePosixPath(raw)
+                if (relative.is_absolute() or not relative.parts
+                        or relative.parts[0] not in {"workspace", "attachments", "generate"}
+                        or ".." in relative.parts or "\\" in raw or ":" in raw):
+                    continue  # No fallback to paths on an older replica.
+                root = workspace_root.resolve()
+                p = root.joinpath(*relative.parts)
+                if not p.resolve().is_relative_to(root):
+                    continue
             if p.is_file():
                 mapping[row["file_id"]] = p
         return mapping
