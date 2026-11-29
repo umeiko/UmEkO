@@ -7,7 +7,9 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.routing import Mount
 
+from umeko.config import normalize_base_path
 from umeko.operations_logs import ErrorPage
 from umeko.server.operations import LogLimit, LogMinutes, Protocol, RequestID, read_errors
 from umeko.startup_diagnostics import StartupCleanupFailed, StartupJournal, startup_phase
@@ -137,3 +139,54 @@ class ManagedRuntime:
 
 class RetryTarget(BaseModel):
     instance_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+def mount_managed_runtime(
+    host, mount_path, create_app, *, operations_prefix=None, authorize=None, operations_logs=None,
+):
+    """Mount UmEkO and compose its lifecycle with the FastAPI host's lifecycle.
+
+    Register while constructing the host, before serving requests. FastAPI's
+    include_router preserves host startup, shutdown and lifespan state.
+    """
+    if not _valid_mount(mount_path):
+        raise ValueError("Use a non-root absolute path without a trailing slash for UmEkO")
+    if (operations_prefix is None) != (authorize is None):
+        raise ValueError("Private operations require both a prefix and administrator authorization")
+    if operations_prefix is not None:
+        if not _valid_mount(operations_prefix):
+            raise ValueError("Invalid private operations prefix")
+        if _overlapping_mounts(mount_path, operations_prefix):
+            raise ValueError("UmEkO and private operations need separate paths")
+    existing = getattr(host.state, "umeko_managed_paths", ())
+    requested = [mount_path] if operations_prefix is None else [mount_path, operations_prefix]
+    mounted = tuple(route.path or "/" for route in host.routes if isinstance(route, Mount))
+    if any(_overlapping_mounts(left, right) for left in (*existing, *mounted) for right in requested):
+        raise ValueError("UmEkO runtime or operations path is already registered")
+    runtime = ManagedRuntime(create_app, operations_logs=operations_logs)
+
+    @asynccontextmanager
+    async def lifespan(_host):
+        async with runtime.lifespan():
+            yield
+
+    owner = APIRouter(lifespan=lifespan)
+    if operations_prefix is not None:
+        owner.include_router(runtime.operations_router(authorize=authorize), prefix=operations_prefix)
+    host.include_router(owner)
+    host.mount(mount_path, runtime)
+    host.state.umeko_managed_paths = (*existing, *requested)
+    return runtime
+
+
+def _valid_mount(path):
+    try:
+        normalized = normalize_base_path(path)
+    except (AttributeError, RuntimeError):
+        normalized = ""
+    return bool(normalized) and normalized == path
+
+
+def _overlapping_mounts(first, second):
+    return ("/" in {first, second} or first == second
+            or first.startswith(second + "/") or second.startswith(first + "/"))

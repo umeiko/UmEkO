@@ -43,7 +43,7 @@ def _finish(collector):
     assert collector._thread is None or not collector._thread.is_alive()
 
 
-def test_capture_before_mcp_lifespan_and_read_from_different_admin(monkeypatch, tmp_path):
+def test_capture_unready_mcp_and_read_from_different_admin(monkeypatch, tmp_path):
     monkeypatch.setenv("UMEKO_OPS_LOG_INSTANCE", "replica-a")
     monkeypatch.setenv("UMEKO_BUILD_REVISION", "012345abc")
     shared = MemoryObjects()
@@ -61,8 +61,8 @@ def test_capture_before_mcp_lifespan_and_read_from_different_admin(monkeypatch, 
     admin = store_b.create_user("ops-admin", "fixture-password", role="admin")
     ordinary = store_b.create_user("ops-ordinary", "fixture-password")
     trace = "aabbccddeeff0011"
-    # No context manager: deliberately omit ASGI lifespan, as a host with
-    # a misconfigured mount might. The 500 still gets captured and shipped.
+    # Mount without entering the child's lifespan so the readiness response
+    # still ships through the request-level collector.
     try:
         with TestClient(admin_b) as client:
             # Exercise the mis-mounted case via an outer host without the child's lifespan.
@@ -74,7 +74,9 @@ def test_capture_before_mcp_lifespan_and_read_from_different_admin(monkeypatch, 
                     "Authorization": "Bearer " + machine["token"], "X-Request-ID": trace,
                     "Accept": "application/json, text/event-stream",
                 }, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-            assert response.status_code == 500, response.text
+            assert response.status_code == 503, response.text
+            assert response.json()["code"] == "mcp_lifespan_unavailable"
+            assert response.headers["retry-after"] == "5"
             assert response.headers["x-umeko-request-id"] == trace
             collector_a.flush()
             path = "/team/ops/admin/v1/diagnostics/logs"
@@ -90,8 +92,7 @@ def test_capture_before_mcp_lifespan_and_read_from_different_admin(monkeypatch, 
             event, = reply.json()["events"]
             assert event["request_id"] == trace and event["instance"] == "replica-a"
             assert event["revision"] == "012345abc"
-            assert event["status"] == 500 and event["kind"] == "mcp_lifespan_missing"
-            assert any("mcp" in frame["module"] for frame in event["frames"])
+            assert event["status"] == 503 and event["kind"] == "http_error"
             assert machine["token"] not in reply.text
     finally:
         _finish(collector_a)
