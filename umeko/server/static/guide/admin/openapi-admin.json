@@ -152,6 +152,191 @@
         "title": "DiagnosticTable",
         "type": "object"
       },
+      "ErrorEvent": {
+        "properties": {
+          "exception": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exception"
+          },
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/Frame"
+            },
+            "maxItems": 12,
+            "title": "Frames",
+            "type": "array"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance"
+          },
+          "kind": {
+            "enum": [
+              "http_error",
+              "exception",
+              "log",
+              "mcp_lifespan_missing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "logger": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logger"
+          },
+          "pid": {
+            "minimum": 1.0,
+            "title": "Pid",
+            "type": "integer"
+          },
+          "protocol": {
+            "default": "background",
+            "enum": [
+              "mcp",
+              "a2a",
+              "rest",
+              "http",
+              "background"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{7,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maximum": 599.0,
+                "minimum": 500.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "timestamp": {
+            "maximum": 9999999999.0,
+            "minimum": 0.0,
+            "title": "Timestamp",
+            "type": "integer"
+          },
+          "worker": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "worker",
+          "pid",
+          "kind",
+          "frames"
+        ],
+        "title": "ErrorEvent",
+        "type": "object"
+      },
+      "ErrorPage": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "partial": {
+            "default": false,
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "retention_seconds": {
+            "default": 7200,
+            "title": "Retention Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "ErrorPage",
+        "type": "object"
+      },
+      "Frame": {
+        "properties": {
+          "function": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+            "title": "Function",
+            "type": "string"
+          },
+          "line": {
+            "maximum": 10000000.0,
+            "minimum": 1.0,
+            "title": "Line",
+            "type": "integer"
+          },
+          "module": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+            "title": "Module",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "function",
+          "line"
+        ],
+        "title": "Frame",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1628,6 +1813,117 @@
         "summary": "切换技能下发开关",
         "x-umeko-automatic-retry": false,
         "x-umeko-mutating": true
+      }
+    },
+    "/admin/v1/diagnostics/logs": {
+      "get": {
+        "description": "从私有 OBS 读取各实例最近两小时内的结构化错误，可按请求 ID 和协议筛选。",
+        "operationId": "operations_error_logs_admin_v1_diagnostics_logs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "minutes",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 120,
+              "minimum": 1,
+              "title": "Minutes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "protocol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mcp",
+                    "a2a",
+                    "rest",
+                    "http",
+                    "background"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Protocol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "OBS operations logs are disabled, unavailable or busy"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "查询服务错误日志",
+        "tags": [
+          "monitoring"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": false
       }
     },
     "/admin/v1/diagnostics/sql": {

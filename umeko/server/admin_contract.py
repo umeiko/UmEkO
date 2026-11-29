@@ -11,6 +11,10 @@ OPERATIONS = {
     "logout": ("退出管理员登录", "撤销当前 Cookie 对应的服务端登录令牌，并按相同管理前缀删除 Cookie。"),
     "me": ("当前管理员", "读取当前登录管理员的身份。普通用户和未登录请求均返回 401。"),
     "admin_schema": ("管理接口规范", "读取当前运行版本的完整 OpenAPI，包括参数、请求模型、认证与操作影响；需要管理员登录。"),
+    "operations_error_logs": (
+        "查询服务错误日志",
+        "从私有 OBS 读取各实例最近两小时内的结构化错误，可按请求 ID 和协议筛选。",
+    ),
     "resources": ("资源监控", "读取主机、进程、任务队列、模型队列和历史采样；不发起模型调用。"),
     "sql_diagnostics_catalog": ("SQL 诊断目录", "返回数据库后端、行数上限、可读字段及允许写入的表。"),
     "execute_diagnostic_sql": ("执行诊断 SQL", "以 SQL 和有序 params 提交单条单表 SELECT、INSERT、UPDATE 或 DELETE，值使用 ?。仅会话消息和工具调用历史可写，UPDATE 和 DELETE 要有 WHERE。成功写入后提交事务，超过行数上限或违反约束则回滚。"),

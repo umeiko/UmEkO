@@ -155,7 +155,9 @@ def unpack(source: Path, target: Path) -> None:
 class ObsObjects:
     """Native Huawei OBS adapter. Credentials never enter runtime tool settings."""
 
-    def __init__(self, endpoint, bucket, prefix, access_key, secret_key, *, token=None, ca_file=None):
+    def __init__(
+        self, endpoint, bucket, prefix, access_key, secret_key, *, token=None, ca_file=None, timeout=20, retries=1,
+    ):
         endpoint_parts = urlsplit(endpoint)
         if (endpoint_parts.scheme != "https" or not endpoint_parts.hostname
                 or endpoint_parts.username or endpoint_parts.password
@@ -171,7 +173,7 @@ class ObsObjects:
             raise ValueError("Install umeko[obs] for OBS checkpoints") from exc
         self.client = ObsClient(access_key_id=access_key, secret_access_key=secret_key,
                                 security_token=token, server=endpoint, ssl_verify=ca_file or True,
-                                timeout=20, max_retry_count=1)
+                                timeout=timeout, max_retry_count=retries)
         self.bucket, self.prefix = bucket, prefix
         # Credential rotation does not change the storage identity.
         self.namespace = hashlib.sha256(
@@ -189,15 +191,18 @@ class ObsObjects:
         if flag not in {"true", "1"} or not settings.replica_mode or not settings.database_url:
             raise StartupFailure("storage_mode_mismatch", "OBS beta requires UMEKO_REPLICA_MODE=true and PostgreSQL")
         try:
-            return cls(
-                os.getenv("UMEKO_OBS_ENDPOINT", "").strip(), os.getenv("UMEKO_OBS_BUCKET", "").strip(),
-                os.getenv("UMEKO_OBS_PREFIX", "").strip(), os.getenv("UMEKO_OBS_ACCESS_KEY_ID", ""),
-                os.getenv("UMEKO_OBS_SECRET_ACCESS_KEY", ""),
-                token=os.getenv("UMEKO_OBS_SECURITY_TOKEN") or None,
-                ca_file=os.getenv("UMEKO_OBS_CA_FILE") or None,
-            )
+            return cls.configured()
         except (OSError, ValueError) as exc:
             raise StartupFailure("object_storage_unavailable", "OBS beta configuration is incomplete or invalid") from exc
+
+    @classmethod
+    def configured(cls, *, timeout=20, retries=1, bucket=None, prefix=None):
+        return cls(
+            os.getenv("UMEKO_OBS_ENDPOINT", "").strip(), bucket or os.getenv("UMEKO_OBS_BUCKET", "").strip(),
+            prefix or os.getenv("UMEKO_OBS_PREFIX", "").strip(), os.getenv("UMEKO_OBS_ACCESS_KEY_ID", ""),
+            os.getenv("UMEKO_OBS_SECRET_ACCESS_KEY", ""), token=os.getenv("UMEKO_OBS_SECURITY_TOKEN") or None,
+            ca_file=os.getenv("UMEKO_OBS_CA_FILE") or None, timeout=timeout, retries=retries,
+        )
 
     @staticmethod
     def _ok(result, operation):

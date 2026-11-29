@@ -1307,6 +1307,206 @@
 }
 ```
 
+### ErrorEvent
+
+```json
+{
+  "properties": {
+    "exception": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Exception"
+    },
+    "frames": {
+      "items": {
+        "$ref": "#/components/schemas/Frame"
+      },
+      "maxItems": 12,
+      "title": "Frames",
+      "type": "array"
+    },
+    "instance": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Instance"
+    },
+    "kind": {
+      "enum": [
+        "http_error",
+        "exception",
+        "log",
+        "mcp_lifespan_missing"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "logger": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Logger"
+    },
+    "pid": {
+      "minimum": 1.0,
+      "title": "Pid",
+      "type": "integer"
+    },
+    "protocol": {
+      "default": "background",
+      "enum": [
+        "mcp",
+        "a2a",
+        "rest",
+        "http",
+        "background"
+      ],
+      "title": "Protocol",
+      "type": "string"
+    },
+    "request_id": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Request Id"
+    },
+    "revision": {
+      "anyOf": [
+        {
+          "pattern": "^[a-fA-F0-9]{7,64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Revision"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "maximum": 599.0,
+          "minimum": 500.0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Status"
+    },
+    "timestamp": {
+      "maximum": 9999999999.0,
+      "minimum": 0.0,
+      "title": "Timestamp",
+      "type": "integer"
+    },
+    "worker": {
+      "pattern": "^[a-f0-9]{32}$",
+      "title": "Worker",
+      "type": "string"
+    }
+  },
+  "required": [
+    "timestamp",
+    "worker",
+    "pid",
+    "kind",
+    "frames"
+  ],
+  "title": "ErrorEvent",
+  "type": "object"
+}
+```
+
+### ErrorPage
+
+```json
+{
+  "properties": {
+    "events": {
+      "items": {
+        "$ref": "#/components/schemas/ErrorEvent"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "partial": {
+      "default": false,
+      "title": "Partial",
+      "type": "boolean"
+    },
+    "retention_seconds": {
+      "default": 7200,
+      "title": "Retention Seconds",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "events"
+  ],
+  "title": "ErrorPage",
+  "type": "object"
+}
+```
+
+### Frame
+
+```json
+{
+  "properties": {
+    "function": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+      "title": "Function",
+      "type": "string"
+    },
+    "line": {
+      "maximum": 10000000.0,
+      "minimum": 1.0,
+      "title": "Line",
+      "type": "integer"
+    },
+    "module": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,119}$",
+      "title": "Module",
+      "type": "string"
+    }
+  },
+  "required": [
+    "module",
+    "function",
+    "line"
+  ],
+  "title": "Frame",
+  "type": "object"
+}
+```
+
 ### HTTPValidationError
 
 ```json

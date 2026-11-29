@@ -1075,6 +1075,11 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
             )
         return {"output": result}
 
+    from umeko.server.operations import ErrorLogsMiddleware, add_admin_error_route
+    collector = getattr(service, "operations_logs", None)
+    add_admin_error_route(app, collector)
+    if collector is not None:
+        app.add_middleware(ErrorLogsMiddleware, collector=collector)
     mount_ui(app, ui_dir)
     from umeko.server.admin_sql import install_admin_sql
     from umeko.server.admin_automation import add_admin_automation

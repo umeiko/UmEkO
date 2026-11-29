@@ -23,6 +23,8 @@ from umeko.host.tasks import TaskService
 from umeko.host.agents import AgentRegistry
 from umeko.host.builtin_agents import install_builtin_agents
 from umeko.server.monitor import ResourceMonitor
+from umeko.operations_logs import OperationsLogs
+from umeko.server.operations import ErrorLogsMiddleware
 from umeko.server.body_limit import MachineBodyLimitMiddleware
 from umeko.server.sse import SSEHeadersMiddleware
 from umeko.server.agent_card import AgentCards
@@ -144,12 +146,16 @@ def create_app(
     command_runner=None,
     *,
     object_store=None,
+    operations_logs=None,
 ) -> FastAPI:
+    operations_logs = operations_logs or OperationsLogs.from_environment()
     ui_dir = ui_directory(settings)
     base_path = normalize_base_path(settings.base_path)
     data_root = data_root if data_root is not None else settings.data_root
     @asynccontextmanager
     async def lifespan(app):
+        if operations_logs is not None:
+            operations_logs.start()
         try:
             with startup_phase("scheduler"):
                 await asyncio.to_thread(service.task_service.start)
@@ -162,24 +168,32 @@ def create_app(
                 if journal is not None:
                     journal.record("lifespan", "ready")
                 yield
+        except Exception as exc:
+            if operations_logs is not None:
+                operations_logs.record("exception", error=exc)
+            raise
         finally:
-            with startup_phase("cleanup"):
-                try:
+            try:
+                with startup_phase("cleanup"):
                     try:
-                        service.resource_monitor.stop()
+                        try:
+                            service.resource_monitor.stop()
+                        finally:
+                            try:
+                                await asyncio.to_thread(service.task_service.stop)
+                            finally:
+                                await asyncio.to_thread(service.run_manager.shutdown)
+                    except Exception as exc:
+                        raise StartupCleanupFailed("Runtime cleanup failed") from exc
                     finally:
                         try:
-                            await asyncio.to_thread(service.task_service.stop)
-                        finally:
-                            await asyncio.to_thread(service.run_manager.shutdown)
-                except Exception as exc:
-                    raise StartupCleanupFailed("Runtime cleanup failed") from exc
-                finally:
-                    try:
-                        if service.replicas:
-                            await asyncio.to_thread(service.replicas.stop)
-                    except Exception as exc:
-                        raise StartupCleanupFailed("Replica cleanup failed") from exc
+                            if service.replicas:
+                                await asyncio.to_thread(service.replicas.stop)
+                        except Exception as exc:
+                            raise StartupCleanupFailed("Replica cleanup failed") from exc
+            finally:
+                if operations_logs is not None:
+                    await asyncio.to_thread(operations_logs.stop)
 
     app = FastAPI(
         lifespan=lifespan,
@@ -210,6 +224,8 @@ def create_app(
         return JSONResponse({"detail": "工作区对象存储暂不可用，请稍后重试"}, status_code=503,
                             headers={"Retry-After": "5"})
 
+    app.state.operations_logs = operations_logs
+    service.operations_logs = operations_logs
     app.state.agent_service = service
     app.state.store = store
     app.state.profile = profile
@@ -1158,6 +1174,8 @@ def create_app(
     app.add_middleware(TemporaryWorkspaceMiddleware, tasks=service.task_service, base_path=base_path,
                        guide_url=guide_url(settings.public_url, base_path), ui_dir=ui_dir)
     app.add_middleware(SSEHeadersMiddleware)
+    if operations_logs is not None:
+        app.add_middleware(ErrorLogsMiddleware, collector=operations_logs)
     internal_openapi = app.openapi
     def agent_openapi():
         return publish_agent_schema(internal_openapi())

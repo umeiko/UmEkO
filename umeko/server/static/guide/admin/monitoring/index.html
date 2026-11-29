@@ -779,6 +779,67 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#obs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        服务错误日志（OBS）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="服务错误日志（OBS）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        启用与保留
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        查询接口
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mcp-500" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        定位一次 MCP 500
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        启动诊断和热重试
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1192,6 +1253,67 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#obs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        服务错误日志（OBS）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="服务错误日志（OBS）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        启用与保留
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        查询接口
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mcp-500" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        定位一次 MCP 500
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        启动诊断和热重试
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1250,6 +1372,82 @@
 <p>需要停止长任务时使用取消操作，再观察状态是否成为 <code>cancelled</code>。取消是协作式的，不能把“已请求取消”等同于每个子进程已经退出。</p>
 <p>Agent 因关键材料不可得而提交情况说明时，Task 可以是 <code>completed</code>，但文本会说明没有完成业务检查。复盘必须同时看结果文字、产物和工具返回，不能仅把 completed 当作检查通过。</p>
 <p>导出日志或截图求助前，去除模型密钥、服务凭据、用户文件内容和临时工作台的完整能力链接。</p>
+<h2 id="obs">服务错误日志（OBS）<a class="headerlink" href="#obs" title="Permanent link">&para;</a></h2>
+<p>机器任务页只记录已创建的任务。MCP <code>initialize</code>、<code>tools/list</code>、<code>get_agent_info</code> 不创建任务；
+协议进入业务层之前的 500 也没有任务记录。运行时错误日志与任务记录是两套数据。</p>
+<h3 id="_5">启用与保留<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h3>
+<ol>
+<li>安装 <code>umeko[obs]</code>，配置 <code>UMEKO_OBS_ENDPOINT</code>、<code>UMEKO_OBS_BUCKET</code>、
+   <code>UMEKO_OBS_PREFIX</code>、<code>UMEKO_OBS_ACCESS_KEY_ID</code> 和 <code>UMEKO_OBS_SECRET_ACCESS_KEY</code>。
+   临时凭据可加 <code>UMEKO_OBS_SECURITY_TOKEN</code>，内网 CA 可设 <code>UMEKO_OBS_CA_FILE</code>。</li>
+<li>在每个实例上设 <code>UMEKO_OPS_LOGS=true</code> 后重启。日志默认关闭，可独立于 OBS 工作区模式启用。
+   同一套服务各实例使用相同命名空间，不同环境用不同前缀。可设 <code>UMEKO_OPS_LOG_INSTANCE</code> 为不含机密的副本标签，
+   并通过 <code>UMEKO_BUILD_REVISION</code> 传入构建提交号。</li>
+<li>开启的实例约每 30 秒把结构化错误批量写到私有 <code>&lt;前缀&gt;/logs/</code>。
+   给该子前缀最小的列举、读、写、删除权限。保留两小时：接口始终排除已过期事件；
+   物理删除按批次和轮转周期执行，OBS 不可用、实例全停或积压时会延迟。日志建议使用无版本控制、无对象锁的私有桶，
+   否则普通删除可能保留历史版本。可用 <code>UMEKO_OPS_OBS_BUCKET</code> 和 <code>UMEKO_OPS_OBS_PREFIX</code>
+   为日志单独指定桶与命名空间，复用 OBS 地址和凭据。这里不是合规审计系统，也不保证所有错误无丢失。</li>
+</ol>
+<p>日志只含时间、实例标签、进程标识、PID、部署提交、请求 ID、协议、状态、异常类型、日志组件名及裁剪后的栈帧。
+不复制请求路径、请求体、Cookie、凭据、原始异常消息、文件绝对路径或局部变量。
+只收集 UmEkO HTTP 5xx、未捕获异常（含子应用启动阶段）和 UmEkO/MCP/A2A 模块的 ERROR 日志；
+未到达 UmEkO 的 ALB 错误、构造之前的错误及其他宿主服务日志不在此处。
+OBS 失败不阻断业务。队列、单次上传与查询均有上限，故障突发或进程崩溃时可能丢失部分待上传事件。</p>
+<h3 id="_6">查询接口<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>鉴权</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /admin/v1/diagnostics/logs</code></td>
+<td>独立管理服务的管理员 Cookie</td>
+<td>读取所有已上传实例的错误，路径应带管理前缀</td>
+</tr>
+<tr>
+<td><code>GET /internal/umeko/logs</code></td>
+<td>宿主提供的私有运维鉴权</td>
+<td>嵌入式宿主的等价日志查询（需显式挂载运维路由）</td>
+</tr>
+<tr>
+<td><code>GET /internal/umeko/startup</code></td>
+<td>同上</td>
+<td>读直连实例的启动状态与诊断，不能代替请求级日志</td>
+</tr>
+<tr>
+<td><code>POST /internal/umeko/startup/retry</code></td>
+<td>同上；Cookie 鉴权另需 CSRF 防护</td>
+<td>修正依赖后，按 <code>{"instance_id":"诊断返回的实例 ID"}</code> 对同一失败实例热重试</td>
+</tr>
+</tbody>
+</table>
+<p>两个日志查询接口都支持 <code>minutes</code>（1–120，默认 15）、<code>limit</code>（1–200，默认 50）、
+<code>protocol</code>（<code>mcp</code>、<code>a2a</code>、<code>rest</code>、<code>http</code>、<code>background</code>）、<code>request_id</code>。
+返回 <code>events</code>、<code>retention_seconds</code> 和 <code>partial</code>。时间是 UTC Unix 秒；
+<code>partial=true</code> 表示有更多数据、读取窗口达到上限或有批次读取失败，不表示当前窗口没有其他错误。
+未开启或 OBS 不可用时返回 503。响应不缓存，不提供日志下载凭据。</p>
+<p>示例：<code>GET /admin/v1/diagnostics/logs?protocol=mcp&amp;minutes=10&amp;limit=30</code>。</p>
+<h3 id="mcp-500">定位一次 MCP 500<a class="headerlink" href="#mcp-500" title="Permanent link">&para;</a></h3>
+<p>启用后记录客户端响应头 <code>X-Umeko-Request-Id</code>，等一个上传周期后按 <code>request_id</code> 检索。
+若网关提供 UUID 或十六进制格式的 <code>X-Request-ID</code>，UmEkO 会回显用于关联。让受信网关覆盖外部同名头，
+利用网关日志对照 HTTP 状态、上游状态和命中副本。请求 ID 不是认证信息，不能代替 ALB 日志。
+<code>mcp_lifespan_missing</code> 表示 MCP SDK 报告任务组未初始化，需核对命中 worker 的子应用 lifespan。
+其他错误按异常类型、栈帧、实例和 PID 对照一条同方法的成功请求，不要仅凭失败比例判断故障节点。</p>
+<h3 id="_7">启动诊断和热重试<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
+<p><code>ManagedRuntime</code> 是可选的嵌入式运行方式。宿主需在自身 lifespan 中管理它，并通过
+<code>runtime.operations_router(authorize=...)</code> 把上述三个运维接口挂到私有前缀。
+表中 <code>/internal/umeko</code> 是示例，不是默认开放的端口或地址。宿主仍须阻止公网 ALB 转发这些路由。
+子应用未成功启动时，启动诊断仍可用；如果构造前就失败，日志查询须通过另一已配置实例或由宿主提前注入日志读取器。</p>
+<p>热重试的 202 只表示已安排。再次查询同一实例的 <code>/startup</code>，确认 <code>ready</code> 后再做真实协议调用。
+健康实例和错误实例 ID 会被拒绝；<code>restart_required</code> 应由运维摘流量并重建该实例。热重试不是故障探针。</p>
+<p>独立服务没有默认热重试入口。启动失败时可从保留的容器日志导出受控字段：</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>umeko.startup_diagnostics<span class="w"> </span>&lt;<span class="w"> </span>container.log<span class="w"> </span>&gt;<span class="w"> </span>umeko-startup.json
+</code></pre></div>
 
 
 
