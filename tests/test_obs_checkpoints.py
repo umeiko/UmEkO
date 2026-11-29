@@ -462,6 +462,7 @@ def test_machine_workspace_capability_continues_on_clean_replica(tmp_path, test_
     from umeko.agent import UmekoAgent
     from umeko.config import ModelConfig, Settings
     from umeko.host.identities import SCOPES
+    from umeko.host.obs_checkpoints import ObsObjects
     from umeko.server.app import create_app
 
     class ObjectsFixture(InMemoryObjects):
@@ -485,10 +486,18 @@ def test_machine_workspace_capability_continues_on_clean_replica(tmp_path, test_
     settings = Settings(ModelConfig("fixture", "synthetic", "https://unused.invalid"),
                         database_url=test_database_url, replica_mode=True)
     objects = ObjectsFixture()
+    monkeypatch.setenv("UMEKO_EXPERIMENTAL_OBS_REPLICAS", "true")
+    from umeko.server import app as app_module
+
+    class FixtureAdapter(ObsObjects):
+        def __new__(cls, *args, **kwargs):
+            return objects
+
+    monkeypatch.setattr(app_module, "ObsObjects", FixtureAdapter)
     monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills-a"))
-    first = create_app(settings, data_root=tmp_path / "data-a", workspace_root=tmp_path / "out-a", object_store=objects)
+    first = create_app(settings, data_root=tmp_path / "data-a", workspace_root=tmp_path / "out-a")
     monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills-b"))
-    second = create_app(settings, data_root=tmp_path / "data-b", workspace_root=tmp_path / "out-b", object_store=objects)
+    second = create_app(settings, data_root=tmp_path / "data-b", workspace_root=tmp_path / "out-b")
 
     first.state.agent_service.agent_registry.save({
         "slug": "fixture", "name": "Fixture Agent", "description": "Fixture", "skill_names": [],
@@ -518,3 +527,22 @@ def test_machine_workspace_capability_continues_on_clean_replica(tmp_path, test_
         assert "run.completed" in events.text, events.text
         after = client.get(scope + "/workspace/files/content", params={"path": "generate/report.txt"})
         assert after.content == b"continued"
+        no_write = client.post(scope + "/workspace/entries", json={"type": "file", "path": "workspace/unsafe.txt"})
+        assert no_write.status_code == 409, no_write.text
+
+
+def test_obs_beta_is_opt_in_and_requires_replica_postgresql(monkeypatch):
+    from umeko.host.obs_checkpoints import ObsObjects
+
+    settings = SimpleNamespace(replica_mode=False, database_url=None)
+    monkeypatch.delenv("UMEKO_EXPERIMENTAL_OBS_REPLICAS", raising=False)
+    monkeypatch.setenv("UMEKO_OBS_ENDPOINT", "https://unused.invalid")
+    assert ObsObjects.from_environment(settings) is None
+    monkeypatch.setenv("UMEKO_EXPERIMENTAL_OBS_REPLICAS", "true")
+    with pytest.raises(RuntimeError, match="requires"):
+        ObsObjects.from_environment(settings)
+    settings.replica_mode = True
+    settings.database_url = "postgresql://unused.invalid/fixture"
+    monkeypatch.delenv("UMEKO_OBS_BUCKET", raising=False)
+    with pytest.raises(RuntimeError, match="configuration"):
+        ObsObjects.from_environment(settings)

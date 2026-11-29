@@ -26,6 +26,7 @@ def isolated_skill_library(tmp_path, monkeypatch):
     monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills"))
     monkeypatch.delenv("UMEKO_DATABASE_URL", raising=False)
     monkeypatch.delenv("UMEKO_REPLICA_MODE", raising=False)
+    monkeypatch.delenv("UMEKO_EXPERIMENTAL_OBS_REPLICAS", raising=False)
     monkeypatch.delenv("UMEKO_REPLICA_DATA_VOLUME_ID", raising=False)
     monkeypatch.delenv("UMEKO_REPLICA_SKILLS_VOLUME_ID", raising=False)
 

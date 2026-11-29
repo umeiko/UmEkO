@@ -178,6 +178,27 @@ class ObsObjects:
             f"{endpoint_parts.netloc.lower()}\0{bucket}\0{prefix}".encode()
         ).hexdigest()
 
+    @classmethod
+    def from_environment(cls, settings):
+        """Explicit beta switch; unrelated OBS environment variables do not activate it."""
+        from ..startup_diagnostics import StartupFailure
+
+        flag = os.getenv("UMEKO_EXPERIMENTAL_OBS_REPLICAS", "").strip().lower()
+        if flag in {"", "false", "0"}:
+            return None
+        if flag not in {"true", "1"} or not settings.replica_mode or not settings.database_url:
+            raise StartupFailure("storage_mode_mismatch", "OBS beta requires UMEKO_REPLICA_MODE=true and PostgreSQL")
+        try:
+            return cls(
+                os.getenv("UMEKO_OBS_ENDPOINT", "").strip(), os.getenv("UMEKO_OBS_BUCKET", "").strip(),
+                os.getenv("UMEKO_OBS_PREFIX", "").strip(), os.getenv("UMEKO_OBS_ACCESS_KEY_ID", ""),
+                os.getenv("UMEKO_OBS_SECRET_ACCESS_KEY", ""),
+                token=os.getenv("UMEKO_OBS_SECURITY_TOKEN") or None,
+                ca_file=os.getenv("UMEKO_OBS_CA_FILE") or None,
+            )
+        except (OSError, ValueError) as exc:
+            raise StartupFailure("object_storage_unavailable", "OBS beta configuration is incomplete or invalid") from exc
+
     @staticmethod
     def _ok(result, operation):
         if result is None or not 200 <= result.status < 300:

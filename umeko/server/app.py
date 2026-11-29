@@ -14,6 +14,7 @@ from ..startup_diagnostics import StartupCleanupFailed, current_journal, startup
 from .. import __version__
 from ..config import Settings, normalize_base_path
 from ..host.profile import CLOUD_PROFILE, Profile
+from ..host.obs_checkpoints import CheckpointError, ObsObjects, TaskInputs
 from ..host.service import AgentService, SessionState, SessionWorkspaceBusy
 from ..host.storage import Store
 from ..host.identities import IdentityStore, SCOPES
@@ -151,8 +152,9 @@ def create_app(
     )
     with startup_phase("database"):
         store = Store.from_settings(settings, data_root)
-    from ..host.obs_checkpoints import TaskInputs
-
+    if object_store is None:
+        with startup_phase("object_storage"):
+            object_store = ObsObjects.from_environment(settings)
     service = AgentService(
         settings, data_root, workspace_root=workspace_root, store=store,
         profile=profile, command_runner=command_runner, object_store=object_store,
@@ -161,6 +163,11 @@ def create_app(
     @app.exception_handler(SessionWorkspaceBusy)
     async def workspace_busy(_request: Request, exc: SessionWorkspaceBusy):
         return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(CheckpointError)
+    async def checkpoint_unavailable(_request: Request, exc: CheckpointError):
+        return JSONResponse({"detail": "工作区对象存储暂不可用，请稍后重试"}, status_code=503,
+                            headers={"Retry-After": "5"})
 
     app.state.agent_service = service
     app.state.store = store
@@ -424,6 +431,8 @@ def create_app(
 
     @app.put("/v1/sessions/{session_id}/skill-files/{pack}/{member:path}", tags=["client resources"])
     def write_session_skill_file(session_id: str, pack: str, member: str, payload: ClientResourceUpdate) -> dict:
+        if service.checkpoints is not None:
+            raise HTTPException(409, "OBS beta 暂不支持在线编辑会话技能文件")
         session = get_session(session_id)
         if session.lock.locked():
             raise HTTPException(409, "会话正在执行 Run，暂时不能修改技能文件")
@@ -807,6 +816,8 @@ def create_app(
     )
     def clone_session(session_id: str, request: Request) -> SessionView:
         """复制会话：文件目录、当前上下文、聊天记录与 Skill 挂载全部带走。"""
+        if service.checkpoints is not None:
+            raise HTTPException(409, "OBS beta 暂不支持克隆会话")
         try:
             state = service.clone_session(session_id, request.state.user["id"])
         except KeyError as exc:
@@ -992,6 +1003,8 @@ def create_app(
 
         # 可选：挂载指定 Skill（写入 client/skills/ 并注册资源）
         if skill_name:
+            if service.checkpoints is not None:
+                raise HTTPException(409, "OBS beta 暂不支持此接口挂载技能")
             content = None
             for item in store.default_skills():
                 if item["name"] == skill_name:

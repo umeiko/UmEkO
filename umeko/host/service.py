@@ -67,6 +67,8 @@ def coordinated_workspace_write(method):
         with self.session_guard(session_id):
             if self.replicas and self.active_run(session_id):
                 raise SessionWorkspaceBusy("Session 正在运行，暂时不能修改文件")
+            if self.checkpoints is not None and method.__name__ not in {"save_file", "attach_workspace_file"}:
+                raise SessionWorkspaceBusy("OBS beta 暂不支持此工作区编辑操作；附件上传和运行时写入仍可用")
             return method(self, session_id, *args, **kwargs)
     return locked
 
@@ -358,6 +360,9 @@ class AgentService:
             if target:
                 self._workspace_path(session_id, target, must_exist=False, allow_root=False, allow_skills=True)
         source = bounded_path(session.root, path, allowed)
+        if self.checkpoints is not None and operation in {"mv", "rm"}:
+            if any(item.is_relative_to(source) for item in session.files.values()):
+                raise ValueError("OBS beta 暂不支持移动或删除已登记的附件")
         result = operate_files(operation, path, target, root=session.root, allowed_roots=allowed,
                                recursive=recursive, overwrite=overwrite, should_cancel=should_cancel)
         if operation in {"mv", "rm"}:
