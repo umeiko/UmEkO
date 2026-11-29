@@ -16,7 +16,7 @@ import os
 import sys
 import threading
 
-from ..startup_diagnostics import StartupJournal, startup_phase
+from umeko.startup_diagnostics import StartupJournal, startup_phase
 
 
 def _bootstrap_admin(store, logger: logging.Logger) -> None:
@@ -55,7 +55,7 @@ def main() -> None:
     )
     logger = logging.getLogger("umeko.server")
     journal = StartupJournal()
-    from ..config import load_settings, model_config_unconfigured, resolve_env_path
+    from umeko.config import load_settings, model_config_unconfigured, resolve_env_path
 
     try:
         with journal.activate(), startup_phase("settings"):
@@ -66,7 +66,7 @@ def main() -> None:
         if args.no_ui:
             settings = replace(settings, serve_ui=False)
     except RuntimeError as exc:
-        print(exc, file=sys.stderr)
+        logger.error("%s", exc)
         sys.exit(1)
 
     # 首次运行：无 .env 时在 exe/项目目录生成模板，方便直接编辑（也可全走管理面配置）
@@ -108,13 +108,13 @@ def main() -> None:
 
     import uvicorn
 
-    from .app import create_app
+    from umeko.server.app import create_app
 
     with journal.activate(), startup_phase("construct"):
         app = create_app(settings, data_root=args.data_root, workspace_root=args.workspace_root)
 
     if not args.no_admin:
-        from .admin import create_admin_app
+        from umeko.server.admin import create_admin_app
 
         store = app.state.store  # 与用户面共用同一 Store 实例
         _bootstrap_admin(store, logger)

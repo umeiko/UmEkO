@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 import zipfile
+
+logger = logging.getLogger(__name__)
 
 
 def package_skill(output: Path) -> Path:
@@ -20,6 +23,7 @@ def package_skill(output: Path) -> Path:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="打包 draw.io 默认 Skill（不调用模型）")
     parser.add_argument("--output", type=Path, default=Path("dist/skills/drawio-flowchart.zip"))
-    print(package_skill(parser.parse_args().output))
+    logger.info("%s", package_skill(parser.parse_args().output))

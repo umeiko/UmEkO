@@ -11,10 +11,10 @@ import json
 import logging
 from pathlib import Path
 
-from .config import Settings
-from .skillpacks import SkillPack, get_skill_pack, load_skill_packs
-from .tool_catalog import RETIRED_TOOLS
-from .skill_layout import file_metadata
+from umeko.config import Settings
+from umeko.skillpacks import SkillPack, get_skill_pack, load_skill_packs
+from umeko.tool_catalog import RETIRED_TOOLS
+from umeko.skill_layout import file_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +144,7 @@ class Session:
         """生成并校验一个 Session 目录中的提示词型 Skill。"""
         if self.allowed_skill_packs is not None:
             return "错误：当前智能体的技能由管理员配置，请在技能管理中维护。"
-        from .skill_agent import SkillAgent  # 延迟导入：仅用到时加载
+        from umeko.skill_agent import SkillAgent  # 延迟导入：仅用到时加载
 
         result = SkillAgent(self._settings, self._skill_dir).create(
             name, description, should_cancel=should_cancel

@@ -6,7 +6,7 @@ import re
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
 
-from .ui import UI_DIR, render_ui
+from umeko.server.ui import UI_DIR, render_ui
 
 EXPIRED = {"detail": "该节点已过期，请重新申请", "code": "temporary_workspace_expired"}
 PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}

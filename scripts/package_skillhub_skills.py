@@ -5,6 +5,7 @@ import argparse
 import ast
 import hashlib
 import json
+import logging
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -16,6 +17,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from umeko.skillassets import skill_members
 from umeko.skill_layout import entries as skill_entries, category
+
+logger = logging.getLogger(__name__)
 TEMPLATES = REPO / "scripts" / "skillhub"
 TEXT_TYPES = {".md", ".py", ".json", ".txt", ".yaml", ".yml", ".js", ".ts", ".sh"}
 IGNORED = {"__pycache__", ".git", ".DS_Store", "Thumbs.db", "desktop.ini"}
@@ -212,6 +215,7 @@ def package_skills(snapshot_dir: Path, output_dir: Path) -> list[Path]:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="完整提取并打包 SkillHub ZIP（不读取数据库、不调用模型）")
     parser.add_argument("--source-root", type=Path, help="显式传入当前运行时技能目录以创建新快照")
     parser.add_argument("--snapshot-dir", type=Path, default=REPO / "skillhub")
@@ -221,4 +225,4 @@ if __name__ == "__main__":
     if options.source_root:
         export_skills(options.source_root, options.snapshot_dir, options.version)
     for output in package_skills(options.snapshot_dir, options.output_dir):
-        print(output)
+        logger.info("%s", output)

@@ -8,8 +8,8 @@ import os
 from pathlib import Path
 import threading
 
-from ..skill_layout import member_path, slug
-from ..skill_security import SkillSecurityError, _digests, _regular
+from umeko.skill_layout import member_path, slug
+from umeko.skill_security import SkillSecurityError, _digests, _regular
 
 
 def skill_maintenance(method):
@@ -125,7 +125,7 @@ class SkillApprovals:
             return self._describe(pack, member, data, approved, dict(revoked) if revoked else None)
 
     def catalog(self, *, q="", pack="", status="", kind="", offset=0, limit=50, selection=False):
-        from ..file_operations import is_link
+        from umeko.file_operations import is_link
         if pack:
             pack = slug(pack)
         with self.lock:

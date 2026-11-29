@@ -7,8 +7,8 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from .database import DatabaseIntegrityError
-from .storage import Store
+from umeko.host.database import DatabaseIntegrityError
+from umeko.host.storage import Store
 
 SCOPES = frozenset({"tasks:create", "tasks:read", "tasks:cancel", "artifacts:read"})
 

@@ -8,8 +8,8 @@ from pathlib import Path, PureWindowsPath
 import shutil
 from typing import Iterable
 
-from .cancellation import CancelCheck, raise_if_cancelled
-from .skill_security import guard_skill_write
+from umeko.cancellation import CancelCheck, raise_if_cancelled
+from umeko.skill_security import guard_skill_write
 
 
 def is_link(path: Path) -> bool:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import secrets
 import socket
@@ -17,6 +18,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 # Prefer this checkout even when the environment has another Umeko installation.
@@ -248,8 +251,9 @@ def main() -> None:
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="umeko-showcase-") as directory:
         capture(Path(directory), output)
-    print("Captured: workspace.png, workspace-light.png, admin.png, login.png")
+    logger.info("Captured: workspace.png, workspace-light.png, admin.png, login.png")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

@@ -4,8 +4,8 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 
-from ..config import ModelConfig, Settings, apply_overrides
-from .storage import Store, _now
+from umeko.config import ModelConfig, Settings, apply_overrides
+from umeko.host.storage import Store, _now
 
 LEGACY_MODEL_KEYS = frozenset({
     "TEXT_MODEL_NAME", "TEXT_MODEL_API_KEY", "TEXT_MODEL_BASE_URL", "TEXT_MODEL_VISION",

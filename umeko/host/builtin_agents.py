@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 
-from ..skillpacks import parse_skill_pack_text
-from ..skill_layout import entry_path, member_path, migrate_library
-from .agents import AgentSlugConflict
+from umeko.skillpacks import parse_skill_pack_text
+from umeko.skill_layout import entry_path, member_path, migrate_library
+from umeko.host.agents import AgentSlugConflict
 
 IMAGE_QC_SLUG = "image-qc"
 IMAGE_QC_SKILL = "doc-image-qc.md"
@@ -216,7 +216,7 @@ def _upgrade_stock_prompt(registry, slug=IMAGE_QC_SLUG, prompt=IMAGE_QC_PROMPT, 
 
 
 def _install_image_qc_agent(registry, library_dir: Path) -> bool:
-    from .builtin_skills import copy_builtin_assets, restore_missing_builtin_package
+    from umeko.host.builtin_skills import copy_builtin_assets, restore_missing_builtin_package
 
     store = registry.store
     name = Path(IMAGE_QC_SKILL).stem
@@ -254,7 +254,7 @@ def _install_image_qc_agent(registry, library_dir: Path) -> bool:
 
 def install_builtin_agents(registry, library_dir: Path) -> bool:
     # Import locally: the generic skill installer shares the QC asset constants.
-    from .builtin_skills import install_builtin_skills
+    from umeko.host.builtin_skills import install_builtin_skills
 
     migrate_library(library_dir)
     store = registry.store

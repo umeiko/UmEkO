@@ -5,8 +5,8 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 
-from .. import __version__
-from .admin_contract import install_admin_contract
+from umeko import __version__
+from umeko.server.admin_contract import install_admin_contract
 
 SKILL_ROOT = Path(__file__).with_name("admin_skill")
 SKILL_ARCHIVE = Path(__file__).with_name("admin_skill.zip")

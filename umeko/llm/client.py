@@ -15,16 +15,16 @@ from types import SimpleNamespace
 from openai import DefaultHttpxClient, OpenAI, Timeout as HttpTimeout
 import certifi
 
-from ..cancellation import (
+from umeko.cancellation import (
     CancelCheck,
     OperationCancelled,
     raise_if_cancelled,
     watch_cancellation,
 )
-from ..config import ModelConfig
-from ..images import image_message_parts
-from .concurrency import ModelCallQueue, model_call_queue
-from .tool_compat import parse_text_message, text_messages, unsupported_tools
+from umeko.config import ModelConfig
+from umeko.images import image_message_parts
+from umeko.llm.concurrency import ModelCallQueue, model_call_queue
+from umeko.llm.tool_compat import parse_text_message, text_messages, unsupported_tools
 
 logger = logging.getLogger(__name__)
 

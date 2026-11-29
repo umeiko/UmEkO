@@ -52,7 +52,7 @@ def main():
     assert "LOCAL_MODEL_OK" in result.stdout, "CLI did not receive fake model response"
     report = {"formal_server_entry": "ok", "shared_provider_registry": "ok", "cli_real_model_turn": "LOCAL_MODEL_OK", "scope":"fake model only"}
     (ROOT / "entrypoint-report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report))
+    json.dump(report, sys.stdout)
 
 
 if __name__ == "__main__":

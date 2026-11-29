@@ -11,9 +11,9 @@ import subprocess
 import tempfile
 import time
 
-from .cancellation import CancelCheck, raise_if_cancelled
-from .file_operations import is_link, validate_tree
-from .skill_security import guard_skill_write
+from umeko.cancellation import CancelCheck, raise_if_cancelled
+from umeko.file_operations import is_link, validate_tree
+from umeko.skill_security import guard_skill_write
 
 ARCHIVE_SUFFIXES = {".zip", ".7z", ".rar", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".tbz2", ".txz", ".wim"}
 MAX_ARCHIVE_ENTRIES = 5000

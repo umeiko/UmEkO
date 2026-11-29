@@ -29,10 +29,10 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from ..cancellation import CancelCheck
-from ..skillpacks import skill_packs_dir
-from ..skill_security import ScriptTrust, SkillSecurityError
-from .script_contract import inspect_script, argument_issues, value_type
+from umeko.cancellation import CancelCheck
+from umeko.skillpacks import skill_packs_dir
+from umeko.skill_security import ScriptTrust, SkillSecurityError
+from umeko.skills.script_contract import inspect_script, argument_issues, value_type
 
 DEFAULT_TIMEOUT = 60  # 秒；硬上限由调用方传入
 MAX_DIAGNOSTIC_CHARS = 4000
@@ -135,7 +135,7 @@ def _resolve_script(pack: str, script: str, directory: Path | None = None) -> Pa
         raise ValueError("脚本路径须位于 scripts/ 内")
     if not script_name.endswith(".py"):
         raise ValueError(f"非法脚本名（须为 xxx.py，不带路径）：{script}")
-    from ..skill_layout import member_path
+    from umeko.skill_layout import member_path
     base = (directory or skill_packs_dir()).resolve()
     folder = base / pack
     candidate = member_path(base, pack, script)

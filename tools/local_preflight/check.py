@@ -34,6 +34,9 @@ RULES = {
     "Q18": ("convention", "Keep Python modules at or below 1000 physical lines."),
     "PARSE": ("error", "Unable to parse this Python source."),
 }
+SKILL_SOURCE_PREFIXES = (
+    "skills/", "skillhub/", "scripts/skillhub/", "umeko/builtin_skills/", "umeko/server/admin_skill/",
+)
 RUFF_RULES = {
     "PLR6301": "Q07", "B023": "Q08", "B904": "Q13",
     "A001": "Q14", "A002": "Q14", "A004": "Q14", "A006": "Q14", "F401": "Q15",
@@ -354,6 +357,8 @@ def emit(output, findings, file_count, output_format):
 def main():
     parser = argparse.ArgumentParser(description="Local Python preflight for a Git working tree.")
     parser.add_argument("--base", help="scan tracked files changed since the merge base of this ref")
+    parser.add_argument("--exclude-skill-sources", action="store_true",
+                        help="skip packaged Skill sources, but not the UmEkO Skill runtime")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--fail-on", choices=("all", "warning", "error", "never"), default="all")
     parser.add_argument("paths", nargs="*", help="repository-relative tracked Python files or directories")
@@ -361,6 +366,8 @@ def main():
     root = Path(__file__).resolve().parents[2]
     try:
         paths = collect_paths(root, options.base, options.paths)
+        if options.exclude_skill_sources:
+            paths = [path for path in paths if not path.startswith(SKILL_SOURCE_PREFIXES)]
         findings = audit_ruff(root, paths)
         for path in paths:
             try:

@@ -1,5 +1,6 @@
 """Acceptance: runtime prefix, real agent streaming, and strict model CA trust."""
 import json
+import logging
 import os
 import re
 import socket
@@ -18,6 +19,8 @@ from openai import APIConnectionError
 from umeko.config import ModelConfig
 from umeko.llm.client import LLMClient
 
+logger = logging.getLogger(__name__)
+
 PREFIX = "/doc-master/consistency/image-text"
 ROOT = Path(os.environ["UMEKO_LAB_RUNTIME"])
 BASE = os.environ.get("UMEKO_LAB_BASE_URL", "https://localhost:18443")
@@ -26,7 +29,7 @@ RESULTS = []
 
 def record(name, **evidence):
     RESULTS.append({"check": name, **evidence})
-    print("PASS", name, json.dumps(evidence, ensure_ascii=True), flush=True)
+    logger.info("PASS %s %s", name, json.dumps(evidence, ensure_ascii=True))
 
 
 def certificate_error(exc):
@@ -193,8 +196,9 @@ def main():
     if Path("/etc/os-release").is_file():
         report["os_release"] = Path("/etc/os-release").read_text()
     (ROOT / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print("REPORT", ROOT / "report.json")
+    logger.info("REPORT %s", ROOT / "report.json")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

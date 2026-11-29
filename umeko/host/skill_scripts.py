@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 
-from ..skill_layout import checked, member_path, slug
-from ..skill_security import _files, _regular
+from umeko.skill_layout import checked, member_path, slug
+from umeko.skill_security import _files, _regular
 
 
 @dataclass(frozen=True)

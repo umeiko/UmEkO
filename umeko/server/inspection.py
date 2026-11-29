@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from ..host.file_manifest import capture, recorded_files, session_root, MAX_ENTRIES
+from umeko.host.file_manifest import capture, recorded_files, session_root, MAX_ENTRIES
 
 
 def _session(db, session_id):

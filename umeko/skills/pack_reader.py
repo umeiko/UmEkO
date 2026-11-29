@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..skillpacks import skill_packs_dir
-from ..skill_layout import member_path
+from umeko.skillpacks import skill_packs_dir
+from umeko.skill_layout import member_path
 
 
 def _resolve_member(pack: str, member: str, override_dir: Path | None = None) -> Path:

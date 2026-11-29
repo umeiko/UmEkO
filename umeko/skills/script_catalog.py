@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from ..skill_layout import file_metadata
+from umeko.skill_layout import file_metadata
 
-from ..skillpacks import get_skill_pack, skill_packs_dir
-from .script_runner import _resolve_script
-from .script_contract import inspect_script
+from umeko.skillpacks import get_skill_pack, skill_packs_dir
+from umeko.skills.script_runner import _resolve_script
+from umeko.skills.script_contract import inspect_script
 
 OUTPUT_SCHEMA = {
     "type": "object", "required": ["ok", "result"],

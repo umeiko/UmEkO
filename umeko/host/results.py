@@ -6,8 +6,8 @@ import os
 from pathlib import Path, PurePosixPath
 import stat
 
-from ..skills import Skill, ToolResult
-from .file_manifest import _linked
+from umeko.skills import Skill, ToolResult
+from umeko.host.file_manifest import _linked
 
 MACHINE_RESULTS_PROMPT = """
 

@@ -16,14 +16,14 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request, Response, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from .. import __version__
-from ..host.identities import SCOPES
+from umeko import __version__
+from umeko.host.identities import SCOPES
 
-from ..config import Settings, normalize_base_path
-from ..host.service import AgentService
-from ..host.storage import Store
-from ..skillpacks import parse_skill_pack_text
-from ..skill_layout import entries as skill_entries, entry_path, member_path, file_metadata, slug
+from umeko.config import Settings, normalize_base_path
+from umeko.host.service import AgentService
+from umeko.host.storage import Store
+from umeko.skillpacks import parse_skill_pack_text
+from umeko.skill_layout import entries as skill_entries, entry_path, member_path, file_metadata, slug
 
 ADMIN_COOKIE = "umeko_admin"
 SECRET_MASK = "********"
@@ -201,8 +201,8 @@ class _AgentIn(BaseModel):
 
 
 def create_admin_app(settings: Settings, service: AgentService, store: Store, public_url: str | None = None) -> FastAPI:
-    from .guide import add_guide
-    from .ui import mount_ui, render_ui, ui_directory
+    from umeko.server.guide import add_guide
+    from umeko.server.ui import mount_ui, render_ui, ui_directory
     ui_dir = ui_directory(settings)
     base_path = normalize_base_path(settings.admin_base_path, "UMEKO_ADMIN_BASE_PATH")
     app = FastAPI(
@@ -227,7 +227,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def admin_page() -> HTMLResponse:
-        from .guide import guide_url
+        from umeko.server.guide import guide_url
         return HTMLResponse(render_ui("admin.html", base_path,
                                       guide_url=guide_url(settings.public_url or public_url, base_path), directory=ui_dir))
 
@@ -345,7 +345,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
 
     @app.get("/admin/v1/agents/{agent_id}/mcp", tags=["agents"])
     async def managed_mcp_disclosure(agent_id: str) -> dict:
-        from .protocols import mcp_disclosure
+        from umeko.server.protocols import mcp_disclosure
         try:
             definition = service.agent_registry.get(agent_id)
         except KeyError as exc:
@@ -403,7 +403,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
 
     @app.get("/admin/v1/tasks/{task_id}", tags=["monitoring"])
     def inspect_machine_task(task_id: str) -> dict:
-        from .inspection import task_detail
+        from umeko.server.inspection import task_detail
         try:
             return task_detail(service, task_id)
         except KeyError as exc:
@@ -411,7 +411,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
 
     @app.get("/admin/v1/tasks/{task_id}/files", tags=["monitoring"])
     def inspect_task_files(task_id: str) -> dict:
-        from .inspection import task_files
+        from umeko.server.inspection import task_files
         try:
             return task_files(service, task_id)
         except KeyError as exc:
@@ -512,7 +512,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
 
     @app.get("/admin/v1/sessions/{session_id}", tags=["sessions"])
     def inspect_session(session_id: str) -> dict:
-        from .inspection import session_detail
+        from umeko.server.inspection import session_detail
         try:
             return session_detail(service, session_id)
         except KeyError as exc:
@@ -1053,8 +1053,8 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
         """在隔离环境测试脚本：临时 workdir，超时强杀，返回结果与进度。"""
         import tempfile
         from contextlib import ExitStack
-        from ..skills.script_runner import run_skill_script
-        from ..skill_security import ScriptTrust
+        from umeko.skills.script_runner import run_skill_script
+        from umeko.skill_security import ScriptTrust
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as snapshots:
             with service.skill_approvals.lock:
                 try:
@@ -1076,8 +1076,8 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
         return {"output": result}
 
     mount_ui(app, ui_dir)
-    from .admin_sql import install_admin_sql
-    from .admin_automation import add_admin_automation
+    from umeko.server.admin_sql import install_admin_sql
+    from umeko.server.admin_automation import add_admin_automation
     install_admin_sql(app, store)
     add_admin_automation(app, base_path)
     return app

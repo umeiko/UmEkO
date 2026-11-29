@@ -10,8 +10,8 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
-from ..llm.concurrency import set_model_limit, validate_limit
-from .database import DatabaseIntegrityError, connect_database
+from umeko.llm.concurrency import set_model_limit, validate_limit
+from umeko.host.database import DatabaseIntegrityError, connect_database
 
 _model_updates_lock = threading.Lock()
 
@@ -179,7 +179,7 @@ class Store:
     @staticmethod
     def _migrate_tool_names(db):
         """Preserve grants and disabled flags when a capability is renamed."""
-        from ..tool_catalog import TOOL_ALIASES, canonical_tool_name
+        from umeko.tool_catalog import TOOL_ALIASES, canonical_tool_name
         position = "strpos" if db.postgres else "instr"
         for old, current in TOOL_ALIASES.items():
             # An explicitly configured current name wins over a legacy row.
@@ -565,13 +565,13 @@ class Store:
             return db.execute("SELECT 1 FROM users WHERE id=? AND kind='human'", (user_id,)).fetchone() is not None
 
     def tool_dispatch(self) -> list[dict]:
-        from ..tool_catalog import tool_catalog
+        from umeko.tool_catalog import tool_catalog
         with self.connect() as db:
             flags = {row["name"]: bool(row["enabled"]) for row in db.execute("SELECT * FROM tool_dispatch")}
         return [{**tool, "enabled": tool["required"] or flags.get(tool["name"], True)} for tool in tool_catalog()]
 
     def set_tool_dispatch(self, name: str, enabled: bool) -> dict:
-        from ..tool_catalog import CONFIGURABLE_TOOLS, REQUIRED_TOOLS, canonical_tool_name
+        from umeko.tool_catalog import CONFIGURABLE_TOOLS, REQUIRED_TOOLS, canonical_tool_name
         name = canonical_tool_name(name)
         if name in REQUIRED_TOOLS:
             raise ValueError("机器任务答案提交是协议必需工具，不能停用")
@@ -585,7 +585,7 @@ class Store:
         return next(tool for tool in self.tool_dispatch() if tool["name"] == name)
 
     def user_tool_access(self, user_id: str) -> dict:
-        from ..tool_catalog import CONFIGURABLE_TOOLS, RETIRED_TOOLS
+        from umeko.tool_catalog import CONFIGURABLE_TOOLS, RETIRED_TOOLS
         with self.connect() as db:
             if db.execute("SELECT 1 FROM users WHERE id=? AND kind='human'", (user_id,)).fetchone() is None:
                 raise KeyError(user_id)
@@ -597,7 +597,7 @@ class Store:
                 "retired_tool_names": [name for name in names or [] if name in RETIRED_TOOLS]}
 
     def set_user_tool_access(self, user_id: str, allowed_tool_names: list[str] | None) -> dict:
-        from ..tool_catalog import CONFIGURABLE_TOOLS, canonical_tool_name
+        from umeko.tool_catalog import CONFIGURABLE_TOOLS, canonical_tool_name
         self.user_tool_access(user_id)
         if allowed_tool_names is not None:
             if not isinstance(allowed_tool_names, list) or any(not isinstance(name, str) for name in allowed_tool_names):
@@ -612,7 +612,7 @@ class Store:
         return self.user_tool_access(user_id)
 
     def effective_tool_names(self, user_id: str) -> frozenset[str]:
-        from ..tool_catalog import REQUIRED_TOOLS
+        from umeko.tool_catalog import REQUIRED_TOOLS
         scope = self.user_tool_access(user_id)["allowed_tool_names"] if self.is_human_user(user_id) else None
         return REQUIRED_TOOLS | frozenset(scope if scope is not None else (
             tool["name"] for tool in self.tool_dispatch() if tool["enabled"]))

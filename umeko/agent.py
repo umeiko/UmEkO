@@ -17,16 +17,16 @@ import math
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import events as ev
-from .cancellation import OperationCancelled
-from .config import Settings
-from .images import image_message_parts, validate_image
-from .llm import LLMClient, message_text
-from .prompts.vision import image_input_guidance
-from .session import Session
-from .tool_catalog import RETIRED_TOOLS, canonical_tool_name
-from .skills import Skill, ToolResult, build_file_tools
-from .sub_agent import FileSubAgent
+from umeko import events as ev
+from umeko.cancellation import OperationCancelled
+from umeko.config import Settings
+from umeko.images import image_message_parts, validate_image
+from umeko.llm import LLMClient, message_text
+from umeko.prompts.vision import image_input_guidance
+from umeko.session import Session
+from umeko.tool_catalog import RETIRED_TOOLS, canonical_tool_name
+from umeko.skills import Skill, ToolResult, build_file_tools
+from umeko.sub_agent import FileSubAgent
 
 logger = logging.getLogger(__name__)
 

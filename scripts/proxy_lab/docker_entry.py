@@ -1,10 +1,13 @@
 """Generate private lab CAs, two deployment proxies, and a root-path comparison."""
 import json
+import logging
 import os
 import sys
 from pathlib import Path
 
 from certificates import generate
+
+logger = logging.getLogger(__name__)
 
 PREFIX = "/doc-master/consistency/image-text"
 ROOT = Path(os.environ.get("UMEKO_LAB_RUNTIME", "/runtime"))
@@ -74,7 +77,7 @@ http {
 }}
 '''
     (ROOT / "baseline.conf").write_text(baseline)
-    print("Initialized two independent CAs, two deployment proxies, and the root-path comparison.")
+    logger.info("Initialized two independent CAs, two deployment proxies, and the root-path comparison.")
 
 
 def health(kind):
@@ -101,9 +104,11 @@ def health(kind):
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     if sys.argv[1] == "init":
         initialize()
     elif sys.argv[1] == "health":
         health(sys.argv[2])
     elif sys.argv[1] == "report":
-        print((ROOT / "report.json").read_text())
+        with (ROOT / "report.json").open(encoding="utf-8") as report_file:
+            json.dump(json.load(report_file), sys.stdout, ensure_ascii=False, indent=2)

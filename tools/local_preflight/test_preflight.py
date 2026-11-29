@@ -145,6 +145,18 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(2, report["files"])
         self.assertEqual(0, self.run_scan(0, "--base", "main", "--fail-on", "never")["totals"]["convention"])
 
+    def test_skill_exclusion_keeps_the_runtime_in_scope(self):
+        sources = (
+            "skills/example/script.py", "skillhub/example/script.py", "scripts/skillhub/run.py",
+            "umeko/builtin_skills/example/script.py", "umeko/server/admin_skill/scripts/example.py",
+        )
+        for name in (*sources, "umeko/skills/runtime.py"):
+            self.source(name, 'print("sample")\n')
+        self.git("add", ".")
+        self.assertEqual(6, self.run_scan(1)["totals"]["error"])
+        report = self.run_scan(1, "--exclude-skill-sources")
+        self.assertEqual(["umeko/skills/runtime.py"], [item["path"] for item in report["findings"]])
+
     def test_thresholds_and_syntax_errors(self):
         self.source("format.py", "#" * 121)
         self.source("broken.py", "def bad(\n")

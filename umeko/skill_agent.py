@@ -4,11 +4,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Settings
-from .llm import LLMClient
-from .skillpacks import parse_skill_pack_text, skill_packs_dir
-from .skill_layout import entry_path
-from .skill_security import guard_skill_write
+from umeko.config import Settings
+from umeko.llm import LLMClient
+from umeko.skillpacks import parse_skill_pack_text, skill_packs_dir
+from umeko.skill_layout import entry_path
+from umeko.skill_security import guard_skill_write
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 

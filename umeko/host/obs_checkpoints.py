@@ -181,7 +181,7 @@ class ObsObjects:
     @classmethod
     def from_environment(cls, settings):
         """Explicit beta switch; unrelated OBS environment variables do not activate it."""
-        from ..startup_diagnostics import StartupFailure
+        from umeko.startup_diagnostics import StartupFailure
 
         flag = os.getenv("UMEKO_EXPERIMENTAL_OBS_REPLICAS", "").strip().lower()
         if flag in {"", "false", "0"}:

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import logging
 import os
 import shutil
 import socket
@@ -11,6 +12,8 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
@@ -124,7 +127,7 @@ def prepare(root, nginx):
         if not executable.is_file():
             url = f"https://nginx.org/download/nginx-{VERSION}.zip"
             archive = root / f"nginx-{VERSION}.zip"
-            print("Downloading", url, flush=True)
+            logger.info("Downloading %s", url)
             with urllib.request.urlopen(url, timeout=45) as response:
                 archive.write_bytes(response.read())
             vendor = root / "vendor"
@@ -147,7 +150,7 @@ def prepare(root, nginx):
         raise RuntimeError(f"NGINX executable missing: {executable}")
     (root / "settings.json").write_text(json.dumps({"nginx": str(executable)}), encoding="utf-8")
     run([python_in(root), HERE / "lab.py", "configure", "--runtime", root])
-    print("Prepared runtime:", root)
+    logger.info("Prepared runtime: %s", root)
 
 
 def nginx_command(root):
@@ -212,17 +215,17 @@ def start(root):
     except Exception:
         stop(root)
         raise
-    print("HTTPS edge: https://localhost:18443" + PREFIX + "/")
-    print("HTTP inner: http://localhost:18080" + PREFIX + "/")
-    print("Runtime prefix + explicit model CA configured; run verify to check the production agent.")
-    print("Runtime:", root)
+    logger.info("HTTPS edge: https://localhost:18443" + PREFIX + "/")
+    logger.info("HTTP inner: http://localhost:18080" + PREFIX + "/")
+    logger.info("Runtime prefix + explicit model CA configured; run verify to check the production agent.")
+    logger.info("Runtime: %s", root)
 
 
 def stop(root):
     import psutil
     state_file = root / "processes.json"
     if not state_file.is_file():
-        print("No lab process state")
+        logger.info("No lab process state")
         return
     records = json.loads(state_file.read_text())
     targets = []
@@ -246,7 +249,7 @@ def stop(root):
         except psutil.Error:
             pass
     state_file.write_text("[]", encoding="utf-8")
-    print("Stopped lab-owned processes; certificates and reports retained.")
+    logger.info("Stopped lab-owned processes; certificates and reports retained.")
 
 
 def main():
@@ -277,9 +280,10 @@ def main():
             env=dict(os.environ, UMEKO_LAB_RUNTIME=str(root), PYTHONIOENCODING="utf-8"))
     elif args.action == "status":
         records = json.loads((root / "processes.json").read_text()) if (root / "processes.json").exists() else []
-        print(json.dumps({"runtime": str(root), "processes": [
-            dict(record, running=live_process(record) is not None) for record in records]}, indent=2))
+        processes = [dict(record, running=live_process(record) is not None) for record in records]
+        json.dump({"runtime": str(root), "processes": processes}, sys.stdout, indent=2)
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

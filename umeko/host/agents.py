@@ -7,8 +7,8 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from .. import __version__
-from ..skillpacks import parse_skill_pack_text
+from umeko import __version__
+from umeko.skillpacks import parse_skill_pack_text
 
 
 class AgentSlugConflict(ValueError):

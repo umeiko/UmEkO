@@ -18,6 +18,9 @@ python -m unittest discover -s tools/local_preflight -v
 - 默认任一级别命中退出 1；`--fail-on warning` 忽略仅有的格式告警，`--fail-on error` 只因错误返回 1；`--fail-on never` 只报告命中。工具环境或参数错误返回 2。
 - 每条结果含相对路径、行、列、规则和级别，不展示源码、字符串或命中的身份内容。独立规则配置不读取项目的 lint 配置，也不接受行内禁用注释。
 - 第一次安装只需公开的 Ruff 包；隔离环境可先准备它的 wheel 并从本地安装。扫描本身离线运行。
+- 发版技能的 stdout 可能是宿主协议。单独检查服务和开发脚本时可加 `--exclude-skill-sources`；
+  这只跳过技能包源码和打包使用的运行器模板，不跳过 `umeko/skills/` 中的服务运行时。
+  默认仍扫描所有文件。诊断日志走 stderr，CLI 交互结果和结构化的 JSON 输出保持各自的接口。
 
 ## 检查项
 

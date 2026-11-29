@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import events as ev
+from umeko import events as ev
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 

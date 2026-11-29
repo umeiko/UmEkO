@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 import shutil
 import tempfile
 
 from mkdocs.commands.build import build
 from mkdocs.config import load_config
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "umeko/server/static/guide"
@@ -35,7 +38,7 @@ def main():
         if args.check:
             if changed:
                 raise SystemExit("Handbook build is out of date: " + ", ".join(changed[:15]))
-            print("Service handbook checked.")
+            logger.info("Service handbook checked.")
             return
         # Only the dedicated generated directory is writable. Never clean a
         # caller-provided path or follow a symlink out of the package directory.
@@ -49,8 +52,9 @@ def main():
         for path in sorted(DESTINATION.rglob("*"), key=lambda p: len(p.parts), reverse=True):
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
-        print(f"Service handbook built: {len(generated)} files.")
+        logger.info(f"Service handbook built: {len(generated)} files.")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

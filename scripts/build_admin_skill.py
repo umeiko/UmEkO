@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 import shutil
 import sys
@@ -12,6 +13,8 @@ sys.path.insert(0, str(ROOT))
 
 from umeko.archives import archive_members, extract_archive, write_zip
 from umeko.server.admin_automation import SKILL_ARCHIVE, SKILL_FILES, SKILL_ROOT
+
+logger = logging.getLogger(__name__)
 
 
 def check_archive(archive: Path) -> None:
@@ -34,7 +37,7 @@ def main():
     args = parser.parse_args()
     if args.check:
         check_archive(SKILL_ARCHIVE)
-        print("Admin Skill ZIP checked.")
+        logger.info("Admin Skill ZIP checked.")
         return
     with tempfile.TemporaryDirectory(prefix="umeko-admin-skill-build-") as temporary:
         source = Path(temporary) / "umeko-server-admin"
@@ -45,8 +48,9 @@ def main():
         archive = write_zip(source, Path(temporary) / "bundle.zip")
         check_archive(archive)
         shutil.copyfile(archive, SKILL_ARCHIVE)
-    print("Admin Skill ZIP built.")
+    logger.info("Admin Skill ZIP built.")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

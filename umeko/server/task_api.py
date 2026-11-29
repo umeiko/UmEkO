@@ -14,10 +14,10 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..host.identities import SCOPES
-from ..host.obs_checkpoints import CheckpointError
-from ..host.tasks import IdempotencyConflict, QueueFull, TERMINAL
-from ..host.task_input import TaskInputError
+from umeko.host.identities import SCOPES
+from umeko.host.obs_checkpoints import CheckpointError
+from umeko.host.tasks import IdempotencyConflict, QueueFull, TERMINAL
+from umeko.host.task_input import TaskInputError
 
 
 class TaskFileInput(BaseModel):
@@ -200,7 +200,7 @@ def add_task_routes(app, settings, tasks, identities):
         if auth.startswith("Basic "):
             try:
                 client_id, secret = [unquote(s) for s in base64.b64decode(auth[6:], validate=True).decode().split(":", 1)]
-            except (ValueError, UnicodeError):
+            except ValueError:
                 return JSONResponse({"error": "invalid_client"}, status_code=401)
         resource = form.get("resource", public_base(settings, request) + "/mcp")
         allowed = {public_base(settings, request) + p for p in ["/mcp", "/a2a", "/v1/tasks"]}

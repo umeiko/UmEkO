@@ -20,11 +20,11 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
-from .identities import SCOPES, now, require_scope
-from .file_manifest import ROOTS, _linked, session_root
-from .results import validate_result, verify_result_files
-from .replicas import ReplicaLeaseLost
-from .task_input import TaskInputError, validate_prompt
+from umeko.host.identities import SCOPES, now, require_scope
+from umeko.host.file_manifest import ROOTS, _linked, session_root
+from umeko.host.results import validate_result, verify_result_files
+from umeko.host.replicas import ReplicaLeaseLost
+from umeko.host.task_input import TaskInputError, validate_prompt
 
 TERMINAL = frozenset({"completed", "failed", "cancelled"})
 MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -799,7 +799,7 @@ class TaskService:
             self._wake.clear()
 
     def capture_files(self, task_id):
-        from .file_manifest import capture, session_root
+        from umeko.host.file_manifest import capture, session_root
         with self.store.connect() as db:
             row = db.execute("SELECT user_id,session_id FROM service_tasks WHERE id=?", (task_id,)).fetchone()
         if row is None or not row["session_id"]:
@@ -962,7 +962,7 @@ class TaskService:
 
     def cleanup_workspaces(self) -> int:
         """Reclaim temporary files and agents; keep database inspection records until task retention."""
-        from .file_manifest import session_root
+        from umeko.host.file_manifest import session_root
         with self.store.connect() as db:
             rows = db.execute("SELECT id FROM service_tasks WHERE workspace_evicted_at IS NULL AND workspace_expires_at<=? "
                               "AND status IN ('completed','failed','cancelled')", (now(),)).fetchall()
