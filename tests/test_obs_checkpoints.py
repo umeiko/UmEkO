@@ -287,3 +287,26 @@ def test_result_download_recovers_after_worker_scratch_is_removed(machine_app, t
         if read_app is not app:
             reader.close()
             read_app.state.agent_service.run_manager.shutdown()
+
+
+def test_attachment_ids_follow_checkpoint_across_local_roots(tmp_path):
+    from umeko.host.storage import Store
+
+    store = Store(tmp_path / "store.sqlite")
+    user = store.create_user("attachment-owner", "fixture-password")
+    store.save_session("sess_attachments", user["id"], "report")
+    first, second = tmp_path / "writer", tmp_path / "reader"
+    for root in (first, second):
+        (root / "attachments").mkdir(parents=True)
+        (root / "attachments/report.txt").write_bytes(b"attachment")
+    store.add_session_file("sess_attachments", "file_one", first / "attachments/report.txt", workspace_root=first)
+    assert store.session_files("sess_attachments", workspace_root=second) == {
+        "file_one": second / "attachments/report.txt",
+    }
+    store.add_session_file("sess_attachments", "file_legacy", first / "attachments/report.txt")
+    assert "file_legacy" not in store.session_files("sess_attachments", workspace_root=second)
+    target = second / "attachments/renamed.txt"
+    (second / "attachments/report.txt").rename(target)
+    store.rewrite_session_file_paths("sess_attachments", second / "attachments/report.txt", target,
+                                     workspace_root=second)
+    assert store.session_files("sess_attachments", workspace_root=second) == {"file_one": target}
