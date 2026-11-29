@@ -236,3 +236,54 @@ def test_slow_input_upload_does_not_block_independent_cancellation(machine_app):
         finally:
             release.set()
         assert uploading.result(timeout=5)["status"] == "queued"
+
+
+def test_result_download_recovers_after_worker_scratch_is_removed(machine_app, tmp_path):
+    from shutil import rmtree
+
+    from fastapi.testclient import TestClient
+
+    from conftest import wait_task
+
+    app, account, other_account, settings = machine_app
+    service, tasks = app.state.agent_service, app.state.task_service
+    # Real lease fencing is exercised separately using ReplicaRuntime.
+    store = Checkpoints(SimpleNamespace(store=service.store, require_owner=lambda db: None), InMemoryObjects())
+    tasks.result_checkpoints = store
+    read_app = app
+    if settings.database_url:
+        from umeko.server.app import create_app
+
+        read_app = create_app(settings, data_root=tmp_path / "reader-data", workspace_root=tmp_path / "reader-out")
+        read_service = read_app.state.agent_service
+        read_app.state.task_service.result_checkpoints = Checkpoints(
+            SimpleNamespace(store=read_service.store, require_owner=lambda db: None), store.objects)
+    headers = {"Authorization": "Bearer " + account["token"]}
+    denied = {"Authorization": "Bearer " + other_account["token"]}
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        submitted = client.post("/agent/fixture/v1/tasks", headers=headers,
+                                json={"prompt": "persist this report"}).json()
+        task_id = submitted["id"]
+        result = wait_task(client, task_id, account["token"])
+        assert result["status"] == "completed", result
+        with service.store.connect() as db:
+            row = db.execute("SELECT user_id,session_id FROM service_tasks WHERE id=?", (task_id,)).fetchone()
+        scratch = service.data_root / "users" / row["user_id"] / "sessions" / row["session_id"]
+        rmtree(scratch)
+        url = result["artifacts"][0]["download_url"]
+        # The second HTTP app need not run workers to serve committed files.
+        reader = client if read_app is app else TestClient(read_app, base_url="http://127.0.0.1")
+        assert reader.get(url, headers=denied).status_code == 404
+        response = reader.get(url, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.content == b"Processed: persist this report"
+        manifest = reader.get(f"/agent/fixture/v1/tasks/{task_id}/results", headers=headers).json()
+        file_id = manifest["files"][0]["file_id"]
+        numbered = reader.get(f"/agent/fixture/v1/tasks/{task_id}/files/{file_id}/content", headers=headers)
+        assert numbered.content == response.content
+        revision = store.current(row["session_id"])
+        store.objects.data[store._key(row["session_id"], revision.digest)] = b"x" * revision.size
+        assert reader.get(url, headers=headers).status_code == 503
+        if read_app is not app:
+            reader.close()
+            read_app.state.agent_service.run_manager.shutdown()

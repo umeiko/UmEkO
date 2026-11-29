@@ -15,6 +15,7 @@ from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..host.identities import SCOPES
+from ..host.obs_checkpoints import CheckpointError
 from ..host.tasks import IdempotencyConflict, QueueFull, TERMINAL
 from ..host.task_input import TaskInputError
 
@@ -62,6 +63,8 @@ def task_view(task: dict, base: str) -> dict:
 
 
 def api_error(exc):
+    if isinstance(exc, CheckpointError):
+        return HTTPException(503, "任务文件存储暂不可用，请稍后重试", headers={"Retry-After": "5"})
     if isinstance(exc, TaskInputError):
         return HTTPException(400, exc.detail())
     if isinstance(exc, PermissionError):
@@ -92,7 +95,7 @@ def add_task_routes(app, settings, tasks, identities):
             task = tasks.submit(request.state.principal, payload.model_dump(),
                                 idempotency_key=request.headers.get("Idempotency-Key"), caller_ip=caller_ip(request))
             return task_view(task, public_base(settings, request))
-        except (KeyError, ValueError, PermissionError) as exc:
+        except (KeyError, ValueError, PermissionError, CheckpointError) as exc:
             raise api_error(exc) from exc
 
     @app.get("/v1/tasks/{task_id}", tags=["machine tasks"])
@@ -145,16 +148,18 @@ def add_task_routes(app, settings, tasks, identities):
     @app.get("/v1/tasks/{task_id}/artifacts/{artifact_id}/content", tags=["machine tasks"])
     def download_artifact(task_id: str, artifact_id: str, request: Request):
         try:
-            path, media_type = tasks.artifact(request.state.principal, task_id, artifact_id)
-            return FileResponse(path, media_type=media_type, filename=path.name, headers={"Cache-Control": "private, no-store"})
-        except (KeyError, PermissionError) as exc:
+            path, media_type, name, temporary = tasks.artifact_download(request.state.principal, task_id, artifact_id)
+            return FileResponse(path, media_type=media_type, filename=name,
+                                background=BackgroundTask(path.unlink, missing_ok=True) if temporary else None,
+                                headers={"Cache-Control": "private, no-store"})
+        except (KeyError, PermissionError, CheckpointError, QueueFull) as exc:
             raise api_error(exc) from exc
 
     @app.get("/v1/tasks/{task_id}/files", tags=["machine tasks"])
     def list_file(task_id: str, request: Request, directory_id: int | None = Query(None, ge=1)):
         try:
             return tasks.list_file(request.state.principal, task_id, directory_id)
-        except (KeyError, ValueError, PermissionError) as exc:
+        except (KeyError, ValueError, PermissionError, CheckpointError, QueueFull) as exc:
             raise api_error(exc) from exc
 
     @app.get("/v1/tasks/{task_id}/files/{file_id}/content", tags=["machine tasks"])
@@ -164,7 +169,7 @@ def add_task_routes(app, settings, tasks, identities):
             return FileResponse(path, media_type=media_type, filename=name,
                                 background=BackgroundTask(path.unlink, missing_ok=True) if temporary else None,
                                 headers={"Cache-Control": "private, no-store"})
-        except (KeyError, ValueError, PermissionError) as exc:
+        except (KeyError, ValueError, PermissionError, CheckpointError, QueueFull) as exc:
             raise api_error(exc) from exc
 
     def resource_metadata(request):

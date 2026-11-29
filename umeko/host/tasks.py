@@ -16,7 +16,7 @@ import time
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
@@ -73,10 +73,12 @@ def validate_input(payload: dict) -> tuple[dict, list[bytes]]:
 
 
 class TaskService:
-    def __init__(self, service, settings, *, input_objects=None):
+    def __init__(self, service, settings, *, input_objects=None, result_checkpoints=None):
         self.service, self.store, self.settings = service, service.store, settings
         self.replicas = getattr(service, "replicas", None)
         self.input_objects = input_objects
+        self.result_checkpoints = result_checkpoints
+        self._projection_slots = threading.BoundedSemaphore(4)
         self._staging_slots = threading.BoundedSemaphore(4)
         self.root = (service.data_root / "tasks").resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -518,30 +520,80 @@ class TaskService:
                    "(SELECT id FROM service_task_events WHERE task_id=? ORDER BY id DESC LIMIT 500)", (task_id, task_id))
 
     def artifact(self, principal, task_id, artifact_id) -> tuple[Path, str]:
-        owner = require_scope(principal, "artifacts:read")
+        # Compatibility for embedded callers on shared-disk mode.
+        with self._file_projection(principal, task_id) as (_, root):
+            if self.result_checkpoints is not None:
+                raise RuntimeError("Checkpoint-backed HTTP readers must use artifact_download")
+            return self._artifact_path(task_id, artifact_id, root)
+
+    def artifact_download(self, principal, task_id, artifact_id):
+        with self._file_projection(principal, task_id) as (_, root):
+            path, media_type = self._artifact_path(task_id, artifact_id, root)
+            name = path.name
+            if self.result_checkpoints is not None:
+                path = self._temporary_download(path)
+            return path, media_type, name, self.result_checkpoints is not None
+
+    def _artifact_path(self, task_id, artifact_id, root):
         with self.store.connect() as db:
-            row = self._owned(db, task_id, owner, principal.get("agent_id", ""))
-            if self._workspace_expired(row):
-                raise KeyError("临时节点已过期，产物文件已不可读取")
-            item = db.execute("SELECT * FROM service_task_artifacts WHERE task_id=? AND id=?", (task_id, artifact_id)).fetchone()
-        if item is None or not row["session_id"]:
+            item = db.execute("SELECT * FROM service_task_artifacts WHERE task_id=? AND id=?",
+                              (task_id, artifact_id)).fetchone()
+        if item is None or root is None:
             raise KeyError("产物不存在")
-        root = (self.service.data_root / "users" / owner / "sessions" / row["session_id"]).resolve()
-        candidate = (root / item["path"]).resolve()
-        if (not root.is_relative_to(self.service.data_root) or not candidate.is_relative_to(root)
-                or candidate == root or not candidate.is_file()):
-            raise KeyError("产物不存在")
+        candidate, _, _ = self._safe_file_path(root, item["path"], "file")
         return candidate, item["media_type"]
 
-    def _file_context(self, db, principal, task_id):
+    def _file_task(self, db, principal, task_id):
         owner = require_scope(principal, "artifacts:read")
         row = self._owned(db, task_id, owner, principal.get("agent_id", ""))
         if self._workspace_expired(row):
             raise KeyError("临时节点已过期，文件已不可读取")
-        root = session_root(self.service.data_root, owner, row["session_id"]) if row["session_id"] else None
-        if row["session_id"] and root is None:
-            raise KeyError("任务文件已不可读取")
-        return row, root
+        return row
+
+    @contextmanager
+    def _file_projection(self, principal, task_id):
+        # Never fetch OBS keys based on a client-supplied path, or before scope
+        # and owner checks. A projection belongs to this request only.
+        with self.store.connect() as db:
+            row = self._file_task(db, principal, task_id)
+        session_id = row["session_id"]
+        if not session_id:
+            yield row, None
+            return
+        if self.result_checkpoints is None:
+            root = session_root(self.service.data_root, row["user_id"], session_id)
+            if root is None:
+                raise KeyError("任务文件已不可读取")
+            yield row, root
+            return
+        revision = self.result_checkpoints.current(session_id)
+        if revision is None:
+            yield row, None
+            return
+        if not self._projection_slots.acquire(blocking=False):
+            raise QueueFull("任务文件正在恢复，请稍后重试")
+        try:
+            with tempfile.TemporaryDirectory(prefix="umeko-task-reader-") as folder:
+                root = Path(folder).resolve() / "snapshot"
+                self.result_checkpoints.restore(session_id, revision, root)
+                with self.store.connect() as db:
+                    self._file_task(db, principal, task_id)
+                yield row, root
+        finally:
+            self._projection_slots.release()
+
+    @staticmethod
+    def _temporary_download(path):
+        with tempfile.NamedTemporaryFile(prefix="umeko-task-download-", delete=False) as destination:
+            output = Path(destination.name)
+            try:
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, destination)
+            except BaseException:
+                destination.close()
+                output.unlink(missing_ok=True)
+                raise
+        return output
 
     @staticmethod
     def _safe_file_path(root, relative, expected_type=None):
@@ -574,9 +626,9 @@ class TaskService:
         return path, kind, info
 
     def list_file(self, principal, task_id, directory_id=None):
-        with self.store.connect() as db:
+        with self._file_projection(principal, task_id) as (_, root), self.store.connect() as db:
             db.begin_write()
-            row, root = self._file_context(db, principal, task_id)
+            row = self._file_task(db, principal, task_id)
             result = {"task_id": task_id, "agent_id": row["agent_id"], "directory_id": directory_id,
                       "ready": root is not None, "files": []}
             if root is None:
@@ -615,8 +667,7 @@ class TaskService:
             return result
 
     def file_info(self, principal, task_id, file_id):
-        with self.store.connect() as db:
-            _, root = self._file_context(db, principal, task_id)
+        with self._file_projection(principal, task_id) as (_, root), self.store.connect() as db:
             path, kind, info = self._file_ref(db, root, task_id, file_id)
         return {"task_id": task_id, "file_id": file_id, "name": path.name + ".zip" if kind == "directory" else path.name,
                 "type": kind, "size": info.st_size if kind == "file" else None,
@@ -656,11 +707,16 @@ class TaskService:
         return public
 
     def download_file(self, principal, task_id, file_id):
-        with self.store.connect() as db:
-            _, root = self._file_context(db, principal, task_id)
+        with self._file_projection(principal, task_id) as (_, root), self.store.connect() as db:
             path, kind, _ = self._file_ref(db, root, task_id, file_id)
-        if kind == "file":
-            return path, mimetypes.guess_type(path.name)[0] or "application/octet-stream", path.name, False
+            if kind == "file":
+                name = path.name
+                if self.result_checkpoints is not None:
+                    path = self._temporary_download(path)
+                return path, mimetypes.guess_type(name)[0] or "application/octet-stream", name, self.result_checkpoints is not None
+            return self._zip_directory(root, path)
+
+    def _zip_directory(self, root, path):
         with tempfile.NamedTemporaryFile(prefix="umeko-task-download-", suffix=".zip", delete=False) as output:
             archive_path = Path(output.name)
         try:
@@ -796,6 +852,8 @@ class TaskService:
                     for event in run.events_after(cursor):
                         cursor = event["id"]
                         # Persist progress, without exposing absolute host paths or unbounded tool output.
+                        if self.result_checkpoints is not None and event["type"] == "run.completed":
+                            continue  # task.completed is emitted only after the bundle commits.
                         data = self.service.web_value(session.id, event["data"])
                         if len(json.dumps(data)) > 16384:
                             data = {"summary": "事件内容超过 16 KiB，完整结果请读取任务产物"}
@@ -807,15 +865,25 @@ class TaskService:
             status = run.status if run.finished else "failed"
             reply = self.service.web_text(session.id, run.reply)
             error = self.service.web_text(session.id, run.error) if run.finished else "服务停止，任务执行已中断"
-            with self.store.connect() as db:
-                db.begin_write()
-                self._verify_task_owner(db, task_id)
-                if status == "completed":
-                    reply = self._record_results(db, task_id, session, run)["text"]
-                expires = (datetime.now(timezone.utc) + timedelta(seconds=self.settings.task_retention_seconds)).isoformat()
-                db.execute("UPDATE service_tasks SET status=?,reply=?,error=?,updated_at=?,completed_at=?,expires_at=? WHERE id=?",
-                           (status, reply, error, stamp, stamp, expires, task_id))
-                self._event(db, task_id, "task." + status, {"reply": reply, "error": error})
+            guard = self.service.session_guard(session.id) if self.result_checkpoints is not None else nullcontext()
+            with guard:
+                checkpoint = expected = None
+                if status == "completed" and self.result_checkpoints is not None:
+                    expected = self.result_checkpoints.current(session.id)
+                    checkpoint = self.result_checkpoints.prepare(
+                        session.id, expected, {name: session.root / name for name in ROOTS},
+                    )
+                with self.store.connect() as db:
+                    db.begin_write()
+                    self._verify_task_owner(db, task_id)
+                    if status == "completed":
+                        if checkpoint is not None:
+                            self.result_checkpoints.commit(session.id, expected, checkpoint, connection=db)
+                        reply = self._record_results(db, task_id, session, run)["text"]
+                    expires = (datetime.now(timezone.utc) + timedelta(seconds=self.settings.task_retention_seconds)).isoformat()
+                    db.execute("UPDATE service_tasks SET status=?,reply=?,error=?,updated_at=?,completed_at=?,expires_at=? WHERE id=?",
+                               (status, reply, error, stamp, stamp, expires, task_id))
+                    self._event(db, task_id, "task." + status, {"reply": reply, "error": error})
         except ReplicaLeaseLost:
             logger.info("Lost task ownership: %s", task_id)
             if run and not run.finished:
