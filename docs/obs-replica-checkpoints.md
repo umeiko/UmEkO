@@ -4,9 +4,11 @@ Goal: run a session on ordinary instance-local paths, with PostgreSQL coordinati
 execution and Huawei OBS holding committed checkpoints. There is no virtual
 filesystem or object-store mount.
 
-The existing shared-volume deployment is unchanged. This branch's checkpoint
-primitives do **not** by themselves enable a production deployment without a
-shared volume. Do not disable volume checks on the current server.
+The existing shared-volume deployment is unchanged. An explicit injected
+object adapter now enables integration tests through the real app lifecycle.
+The absence of operator configuration, portable workspace edit and retention
+coverage, and protocol acceptance makes this branch **not ready to deploy**.
+Do not disable volume checks on the current server.
 
 ## Contract for the new mode
 

@@ -384,3 +384,67 @@ def test_replica_leases_start_on_separate_roots_with_one_object_namespace(tmp_pa
             second.stop()
     finally:
         first.stop()
+
+
+def test_application_continues_session_after_replica_and_disk_loss(tmp_path, test_database_url, monkeypatch):
+    if not test_database_url:
+        pytest.skip("PostgreSQL replica integration")
+    from shutil import rmtree
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from umeko.agent import UmekoAgent
+    from umeko.config import ModelConfig, Settings
+    from umeko.server.app import create_app
+
+    class ObjectsFixture(InMemoryObjects):
+        namespace = "c" * 64
+
+        def check(self):
+            pass
+
+    def chat(agent, prompt, images=None):
+        out = agent._output_root
+        assert (out / "attachments" / "fixture.txt").read_bytes() == b"fixture bytes"
+        if prompt.startswith("continue"):
+            assert (out / "generate" / "report.txt").read_bytes() == b"first replica"
+            (out / "generate" / "report.txt").write_bytes(b"second replica")
+        else:
+            (out / "generate" / "report.txt").write_bytes(b"first replica")
+        return "verified"
+
+    monkeypatch.setattr(UmekoAgent, "chat", chat)
+    settings = Settings(ModelConfig("fixture", "synthetic", "https://unused.invalid"),
+                        database_url=test_database_url, replica_mode=True)
+    objects = ObjectsFixture()
+    monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills-a"))
+    first = create_app(settings, data_root=tmp_path / "data-a", workspace_root=tmp_path / "out-a", object_store=objects)
+    monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills-b"))
+    second = create_app(settings, data_root=tmp_path / "data-b", workspace_root=tmp_path / "out-b", object_store=objects)
+
+    def wait(service, run):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            state = service.get_run(run.id)
+            if state.finished:
+                assert state.status == "completed", state.error
+                return
+            time.sleep(.025)
+        pytest.fail("run did not finish")
+
+    with TestClient(first):
+        a = first.state.agent_service
+        owner = a.store.create_user("two-local-roots", "fixture-password")
+        session = a.create_session(user_id=owner["id"])
+        file_id, _ = a.save_file(session.id, "fixture.txt", b"fixture bytes")
+        wait(a, a.create_run(session.id, "start", [file_id]))
+    rmtree(tmp_path / "data-a")
+    with TestClient(second):
+        b = second.state.agent_service
+        wait(b, b.create_run(session.id, "continue", [file_id]))
+        state = b.get_session(session.id)
+        assert state.root.is_relative_to(tmp_path / "data-b")
+        assert (state.root / "generate" / "report.txt").read_bytes() == b"second replica"
+        assert not (state.root / "skill_trust").exists()
+        assert not list(tmp_path.rglob(".umeko-replica-volume-*"))

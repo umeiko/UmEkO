@@ -868,7 +868,8 @@ class TaskService:
             guard = self.service.session_guard(session.id) if self.result_checkpoints is not None else nullcontext()
             with guard:
                 checkpoint = expected = None
-                if status == "completed" and self.result_checkpoints is not None:
+                if (status == "completed" and self.result_checkpoints is not None
+                        and self.service.checkpoints is not self.result_checkpoints):
                     expected = self.result_checkpoints.current(session.id)
                     checkpoint = self.result_checkpoints.prepare(
                         session.id, expected, {name: session.root / name for name in ROOTS},

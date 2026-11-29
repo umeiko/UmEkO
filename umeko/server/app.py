@@ -100,6 +100,8 @@ def create_app(
     workspace_root: str | Path = "output",
     profile: Profile = CLOUD_PROFILE,
     command_runner=None,
+    *,
+    object_store=None,
 ) -> FastAPI:
     ui_dir = ui_directory(settings)
     base_path = normalize_base_path(settings.base_path)
@@ -149,9 +151,11 @@ def create_app(
     )
     with startup_phase("database"):
         store = Store.from_settings(settings, data_root)
+    from ..host.obs_checkpoints import TaskInputs
+
     service = AgentService(
         settings, data_root, workspace_root=workspace_root, store=store,
-        profile=profile, command_runner=command_runner,
+        profile=profile, command_runner=command_runner, object_store=object_store,
     )
 
     @app.exception_handler(SessionWorkspaceBusy)
@@ -167,7 +171,8 @@ def create_app(
     with service.skill_approvals.bootstrap_lock:
         install_builtin_agents(service.agent_registry, service._skills_library_dir())
     service.agent_card = AgentCards(store)
-    service.task_service = TaskService(service, settings)
+    service.task_service = TaskService(service, settings, input_objects=TaskInputs(object_store) if object_store is not None else None,
+                                       result_checkpoints=service.checkpoints)
     service.resource_monitor = ResourceMonitor(service, service.task_service)
     app.state.task_service = service.task_service
     app.state.identity_store = identities
