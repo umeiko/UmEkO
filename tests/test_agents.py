@@ -109,6 +109,54 @@ def test_admin_reports_explicit_public_url_configuration(machine_app, prefix, co
         assert all(agent["endpoints"]["a2a"].startswith(fallback + "/agent/") for agent in listed["agents"])
 
 
+@pytest.mark.parametrize("prefix", ["", "/services/agents"])
+@pytest.mark.parametrize("startup_fallback", [None, "http://127.0.0.1:8123"])
+def test_admin_agent_urls_follow_live_settings(tmp_path, test_database_url, prefix, startup_fallback):
+    settings = Settings(ModelConfig("fixture", "fixture-key", "https://models.example.invalid/v1"),
+                        database_url=test_database_url, base_path=prefix, admin_base_path="/operations/umeko")
+    app = create_app(settings, data_root=tmp_path / "data", workspace_root=tmp_path / "out")
+    service, store = app.state.agent_service, app.state.store
+    definition, _ = seed(app)
+    user = store.create_user("url-admin", "fixture-pass", "admin")
+    fallback = (startup_fallback or "http://127.0.0.1:8000") + prefix
+    admin_app = create_admin_app(settings, service, store, public_url=fallback if startup_fallback else None)
+    admin_prefix = settings.admin_base_path
+    agent_path = "/agent/" + definition["slug"]
+    card_path = "/.well-known/agent-card.json"
+    detail_path = admin_prefix + "/admin/v1/agents/" + definition["id"]
+
+    with TestClient(admin_app, base_url="http://admin.example.invalid") as admin, TestClient(app) as client:
+        assert admin.get(detail_path).status_code == 401
+        admin.cookies.set("umeko_admin", store.issue_token(user["id"]), path=admin_prefix)
+
+        def assert_urls(base, configured):
+            listing = admin.get(admin_prefix + "/admin/v1/agents").json()
+            item = next(a for a in listing["agents"] if a["id"] == definition["id"])
+            expected = {name: base + agent_path + suffix for name, suffix in {
+                "agent_card": card_path, "a2a": "/a2a", "mcp": "/mcp", "tasks": "/v1/tasks",
+            }.items()}
+            assert listing["public_url_configured"] is configured
+            assert item["endpoints"] == expected
+            assert admin.get(detail_path).json()["endpoints"] == expected
+            card = admin.get(detail_path + "/card").json()
+            assert card["public_url"] == expected["agent_card"]
+            assert card["card"]["supportedInterfaces"][0]["url"] == expected["a2a"]
+            if configured:
+                published = client.get(prefix + agent_path + card_path)
+                assert published.status_code == 200
+                assert card["card"] == published.json()
+
+        assert_urls(fallback, False)
+        for host in ("https://detected.example.invalid", "https://manual.example.invalid"):
+            settings.update_public_url(host + prefix + "/")
+            assert_urls(host + prefix, True)
+        with pytest.raises(RuntimeError, match="UMEKO_PUBLIC_URL"):
+            settings.update_public_url("https://manual.example.invalid/wrong-prefix")
+        assert_urls("https://manual.example.invalid" + prefix, True)
+        settings.update_public_url("")
+        assert_urls(fallback, False)
+
+
 def test_admin_definitions_and_public_base_url(tmp_path, test_database_url):
     prefix = "/doc-master/consistency/image-text"
     settings = Settings(ModelConfig("fixture", "fixture-key", "https://models.example.invalid/v1"),

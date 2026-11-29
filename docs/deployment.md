@@ -364,6 +364,8 @@ UMEKO_PUBLIC_URL=https://example.internal/doc-master/consistency/image-text
 它不继承用户页前缀；留空时仍从管理端口根路径访问。两项都在运行时生效，修改 `.env` 后重启服务，无须重新构建前端。
 管理页的 JS/CSS、登录、退出和全部管理 API 使用此管理前缀，管理员 Cookie 也限定在此路径。
 `UMEKO_PUBLIC_URL` 始终是用户/机器服务地址，管理页展示的 Agent Card、A2A、MCP 链接仍指向用户服务。
+
+若部署层已有可信的 ALB 地址发现或管理员手动配置入口，可以在同一进程中调用 `settings.update_public_url(value)`，更新主服务与管理服务共享的 `Settings` 实例。无法发现 ALB 地址时可手动填写完整入口；管理页重新加载后会显示更新后的 Agent Card、A2A、MCP 和 TASKS 链接。传空字符串清除本进程的配置值，恢复原有缺省逻辑。这个方法不修改环境变量、不持久化，也不广播到其他进程或副本；重启后的配置仍由部署层提供。若代理把外部 Host 原样转发给 MCP，MCP 的 Host/Origin 允许列表仍在启动时生成，切换域名需要重启服务。
 Provider 中的 `base_url` 是上游模型地址，与这些网页部署前缀无关。
 
 在对应的内网 NGINX `server` 块增加独立规则：

@@ -69,7 +69,7 @@ class Settings:
     data_root: str = "server_data"
     # load_settings 使用持久化 Provider；直接构造 Settings 仍支持显式注入模型。
     registry_managed: bool = False
-    public_url: str = ""
+    public_url: str = field(default="", hash=False)
     task_workers: int = 4
     task_queue_limit: int = 100
     task_caller_limit: int = 20
@@ -87,6 +87,10 @@ class Settings:
     replica_mode: bool = False
     replica_data_volume_id: str | None = None
     replica_skills_volume_id: str | None = None
+
+    def update_public_url(self, value: str) -> None:
+        """Apply a trusted, process-local public URL without changing the route prefix."""
+        object.__setattr__(self, "public_url", normalize_public_url(value, self.base_path))
 
 
 def normalize_base_path(value: str, setting_name: str = "UMEKO_BASE_PATH") -> str:
