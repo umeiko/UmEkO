@@ -16,6 +16,8 @@ import os
 import sys
 import threading
 
+from ..startup_diagnostics import StartupJournal, startup_phase
+
 
 def _bootstrap_admin(store, logger: logging.Logger) -> None:
     """没有任何管理员时创建引导账号，环境变量优先。"""
@@ -52,10 +54,12 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
     logger = logging.getLogger("umeko.server")
+    journal = StartupJournal()
     from ..config import load_settings, model_config_unconfigured, resolve_env_path
 
     try:
-        settings = load_settings(args.env, args.data_root)
+        with journal.activate(), startup_phase("settings"):
+            settings = load_settings(args.env, args.data_root)
         if args.ui_dir:
             from pathlib import Path
             settings = replace(settings, ui_dir=str(Path(args.ui_dir).expanduser().resolve()))
@@ -106,7 +110,8 @@ def main() -> None:
 
     from .app import create_app
 
-    app = create_app(settings, data_root=args.data_root, workspace_root=args.workspace_root)
+    with journal.activate(), startup_phase("construct"):
+        app = create_app(settings, data_root=args.data_root, workspace_root=args.workspace_root)
 
     if not args.no_admin:
         from .admin import create_admin_app
@@ -125,8 +130,9 @@ def main() -> None:
         logger.info("管理面：http://%s:%d%s/（仅管理员，用户面无入口）",
                     args.admin_host, args.admin_port, settings.admin_base_path)
 
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info",
-                root_path=settings.base_path)
+    with journal.activate(), startup_phase("lifespan"):
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info",
+                    root_path=settings.base_path)
 
 
 if __name__ == "__main__":

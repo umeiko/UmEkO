@@ -14,6 +14,7 @@ import uuid
 from ..cancellation import raise_if_cancelled
 from ..runner import Run, RunManager, TERMINAL_STATUSES, _now
 from .database import DatabaseUnavailable
+from ..startup_diagnostics import StartupFailure, is_retry, record_replica_schema, startup_phase
 
 logger = logging.getLogger(__name__)
 _LIVE = "expires_at > clock_timestamp()"
@@ -40,8 +41,9 @@ class ReplicaRuntime:
         self._held = threading.local()
         self._volumes = (("data", data_root.resolve(), data_volume_id),
                          ("skills", skill_root.resolve(), skills_volume_id))
-        with store.connect() as db:
+        with startup_phase("replica_schema"), store.connect() as db:
             db.lock_schema()
+            record_replica_schema(db)
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS replica_volumes (
                     name TEXT PRIMARY KEY, path TEXT NOT NULL, volume_id TEXT NOT NULL
@@ -69,7 +71,8 @@ class ReplicaRuntime:
                 CREATE INDEX IF NOT EXISTS idx_replica_model_calls ON replica_model_calls(model_key,active,id);
             """)
             for name, root, target_id in self._volumes:
-                self._verify_volume(db, name, root, target_id=target_id)
+                with startup_phase(name + "_volume"):
+                    self._verify_volume(db, name, root, target_id=target_id)
 
     @staticmethod
     def _verify_volume(db, name: str, root: Path, *, target_id: str | None = None,
@@ -77,32 +80,32 @@ class ReplicaRuntime:
         marker = root / (".umeko-replica-volume-" + name)
         expected = db.execute("SELECT path,volume_id FROM replica_volumes WHERE name=?", (name,)).fetchone()
         if marker.is_symlink() or (marker.exists() and not marker.is_file()):
-            raise RuntimeError(f"多副本的 {name} 卷标识必须是普通文件")
+            raise StartupFailure("marker_invalid", f"多副本的 {name} 卷标识必须是普通文件")
         wrong_volume = f"多副本的 {name} 目录必须挂载同一持久化卷，且容器内路径一致"
         if expected is not None and expected["path"] != str(root):
-            raise RuntimeError(wrong_volume)
+            raise StartupFailure("path_mismatch", wrong_volume)
         if not marker.is_file():
             if expected is not None or target_id is not None or not allow_registration:
-                raise RuntimeError(wrong_volume)
+                raise StartupFailure("marker_missing", wrong_volume)
             root.mkdir(parents=True, exist_ok=True)
             with marker.open("x", encoding="ascii") as output:
                 output.write(uuid.uuid4().hex)
         actual = marker.read_text(encoding="ascii").strip()
         if len(actual) != 32 or any(char not in "0123456789abcdef" for char in actual):
-            raise RuntimeError(f"多副本的 {name} 卷标识无效")
+            raise StartupFailure("marker_invalid", f"多副本的 {name} 卷标识无效")
         if target_id is not None and actual != target_id:
-            raise RuntimeError(wrong_volume)
+            raise StartupFailure("marker_mismatch", wrong_volume)
         if expected is None:
             if not allow_registration:
-                raise RuntimeError(wrong_volume)
+                raise StartupFailure("registration_missing", wrong_volume)
             db.execute("INSERT INTO replica_volumes VALUES(?,?,?)", (name, str(root), actual))
         elif expected["volume_id"] != actual:
             # A mismatch alone cannot distinguish a replacement PVC from a wrong mount.
             # Require explicit target identity and refuse to rotate while any owner is live.
-            if target_id is None or not allow_registration:
-                raise RuntimeError(wrong_volume)
+            if target_id is None or not allow_registration or is_retry():
+                raise StartupFailure("unsafe_rebind", wrong_volume)
             if db.execute(f"SELECT 1 FROM replica_owners WHERE {_LIVE} LIMIT 1").fetchone():
-                raise RuntimeError(f"更新 {name} 卷标识前必须停止所有存活副本")
+                raise StartupFailure("live_leases", f"更新 {name} 卷标识前必须停止所有存活副本")
             db.execute("UPDATE replica_volumes SET volume_id=? WHERE name=?", (actual, name))
 
     @contextmanager
@@ -124,12 +127,13 @@ class ReplicaRuntime:
     def start(self):
         if self._thread is not None:
             return
-        with self.store.connect() as db:
+        with startup_phase("replica_lease"), self.store.connect() as db:
             db.lock_schema()
             # Serialize registration with volume rotation; a constructed but not yet
             # started process must not register against a replaced mount.
             for name, root, target_id in self._volumes:
-                self._verify_volume(db, name, root, target_id=target_id, allow_registration=False)
+                with startup_phase(name + "_volume"):
+                    self._verify_volume(db, name, root, target_id=target_id, allow_registration=False)
             db.execute("INSERT INTO replica_owners VALUES (?,clock_timestamp()+?*interval '1 second')",
                        (self.id, self.lease_seconds))
         self._thread = threading.Thread(target=self._heartbeat, name="umeko-replica", daemon=True)
