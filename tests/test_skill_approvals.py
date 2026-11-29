@@ -1,4 +1,5 @@
 """Explicit approvals authorize library versions, never rewrite old sessions."""
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -364,3 +365,78 @@ def test_failed_revocation_audit_cannot_remove_an_approval(setup):
         service.skill_approvals.revoke(PACK, MEMBER, hashlib.sha256(SOURCE).hexdigest(), actor=owner["username"])
     assert service.skill_approvals.status(PACK, MEMBER)["trusted"]
     assert run(service.create_session(user_id=owner["id"])) == "approved fixture"
+
+
+def test_postgresql_online_scripts_share_exact_versions_across_independent_libraries(tmp_path, test_database_url):
+    if not test_database_url:
+        pytest.skip("PostgreSQL script library integration")
+
+    from shutil import copytree
+    import psycopg
+
+    settings = Settings(ModelConfig("fixture", "unused", "https://unused.invalid"),
+                        database_url=test_database_url, admin_base_path="/operations/admin")
+    apps = [create_app(settings, data_root=tmp_path / name, workspace_root=tmp_path / ("out-" + name))
+            for name in ("a", "b")]
+    a, b = (app.state.agent_service for app in apps)
+    source = a._skills_library_dir()
+    roots = []
+    for name, service in (("lib-a", a), ("lib-b", b)):
+        root = tmp_path / name
+        copytree(source, root)
+        (root / PACK / MEMBER).write_bytes(SOURCE)
+        service._skills_library_dir = lambda root=root: root
+        roots.append(root)
+    a_disk, b_disk = (root / PACK / MEMBER for root in roots)
+    owner = a.store.create_user("approval-admin", "fixture-pass", "admin")
+    approve_package(a, owner)
+    old = a.create_session(user_id=owner["id"])
+    assert run(old) == "approved fixture"
+    a_path = "/operations/admin/admin/v1"
+    script = f"{a_path}/skill-scripts/{PACK}/{MEMBER}"
+    approval = f"{a_path}/skill-security/{PACK}/{MEMBER}"
+    edited = SOURCE.replace(b"approved fixture", b"postgresql fixture").replace(b"\n", b"\r\n")
+    exact = hashlib.sha256(edited).hexdigest()
+    old_digest = hashlib.sha256(SOURCE).hexdigest()
+    b_disk.write_bytes(SOURCE.replace(b"approved fixture", b"stale local B fixture"))
+
+    with TestClient(create_admin_app(settings, a, a.store)) as admin_a, TestClient(
+        create_admin_app(settings, b, b.store)
+    ) as admin_b:
+        assert admin_a.put(script, json={"content": edited.decode()}).status_code == 401
+        login(admin_a, "/operations/admin")
+        login(admin_b, "/operations/admin")
+        with psycopg.connect(test_database_url, autocommit=True) as listener:
+            listener.execute("LISTEN umeko_skill_scripts_changed")
+            assert admin_a.put(script, json={"content": edited.decode()}).status_code == 201
+            with closing(listener.notifies(timeout=3, stop_after=1)) as notices:
+                event = next(notices, None)
+            assert event is not None and event.channel == "umeko_skill_scripts_changed" and event.payload == ""
+        assert admin_b.get(script).json()["content"].encode() == edited
+        library = admin_b.get(f"{a_path}/skill-library").json()["packs"]
+        names = {entry["name"] for entry in next(pack for pack in library if pack["name"] == PACK)["scripts"]}
+        assert MEMBER in names
+        for admin in (admin_a, admin_b):
+            data = admin.get(approval).json()
+            assert data["current"]["sha256"] == exact and data["status"] == "changed"
+        assert admin_b.post(approval, json={"sha256": old_digest}).status_code == 409
+        assert admin_b.post(approval, json={"sha256": exact}).json()["trusted"]
+        assert admin_a.get(approval).json()["trusted"]
+        assert admin_b.post(script + "/test", json={"args": "{}"}).json()["output"] == "postgresql fixture"
+        later = b.create_session(user_id=owner["id"])
+        assert target(later).read_bytes() == edited
+        assert run(later) == "postgresql fixture"
+        assert a_disk.read_bytes() == SOURCE
+        assert b"stale local B fixture" in b_disk.read_bytes()
+        assert run(old) == "approved fixture"
+        assert admin_a.delete(script).status_code == 204
+        assert admin_b.get(script).status_code == 404
+        assert MEMBER not in {item["name"] for item in admin_b.get(f"{a_path}/skill-scripts/{PACK}").json()["scripts"]}
+        catalog = admin_b.get(f"{a_path}/skill-security/catalog", params={"pack": PACK}).json()
+        assert next(item for item in catalog["items"] if item["member"] == MEMBER)["status"] == "missing"
+        assert not target(b.create_session(user_id=owner["id"])).exists()
+        assert target(later).read_bytes() == edited and run(old) == "approved fixture"
+        with b.store.connect() as db:
+            row = db.execute("SELECT content,revision FROM skill_script_versions WHERE pack=? AND member=?",
+                             (PACK, MEMBER)).fetchone()
+            assert row["revision"] == 2 and row["content"] is None

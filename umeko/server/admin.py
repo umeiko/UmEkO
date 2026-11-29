@@ -23,7 +23,7 @@ from ..config import Settings, normalize_base_path
 from ..host.service import AgentService
 from ..host.storage import Store
 from ..skillpacks import parse_skill_pack_text
-from ..skill_layout import entries as skill_entries, entry_path, member_path, file_metadata
+from ..skill_layout import entries as skill_entries, entry_path, member_path, file_metadata, slug
 
 ADMIN_COOKIE = "umeko_admin"
 SECRET_MASK = "********"
@@ -723,13 +723,14 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
     def delete_default_skill(name: str) -> None:
         store.delete_default_skill(name)
 
-    # ---------- 技能包脚本（skills/<pack>/<script>.py 资产管理） ----------
+    # ---------- 技能包脚本 ----------
 
     @app.get("/admin/v1/skill-scripts/{pack}")
     def list_skill_scripts(pack: str) -> dict:
         base = service._skills_library_dir()
-        pack_dir = (base / pack).resolve()
         try:
+            canonical_pack = slug(pack)
+            pack_dir = (base / canonical_pack).resolve()
             pack_dir.relative_to(base.resolve())
         except ValueError as exc:
             raise HTTPException(400, "非法包名") from exc
@@ -741,10 +742,22 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
                 except (OSError, UnicodeDecodeError):
                     continue
                 scripts.append({"name": f.relative_to(pack_dir).as_posix(), "size": len(text)})
+        if service.skill_scripts.enabled:
+            scripts = service.skill_scripts.merge_metadata(
+                canonical_pack, scripts, service.skill_scripts.revisions(canonical_pack))
+            scripts = [{"name": item["name"], "size": item["size"]} for item in scripts]
         return {"pack": pack, "scripts": scripts}
 
     @app.get("/admin/v1/skill-scripts/{pack}/{script_name:path}")
     def get_skill_script(pack: str, script_name: str) -> dict:
+        if service.skill_scripts.enabled:
+            try:
+                content = service.skill_scripts.read(pack, script_name).decode("utf-8")
+            except FileNotFoundError as exc:
+                raise HTTPException(404, "脚本不存在") from exc
+            except ValueError as exc:
+                raise HTTPException(400, "非法路径或编码") from exc
+            return {"name": script_name, "content": content}
         base = service._skills_library_dir()
         try:
             target = member_path(base, pack, script_name)
@@ -772,13 +785,25 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
             target = member_path(base, pack, clean, create=True)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        with service.skill_approvals.lock:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(payload.content, encoding="utf-8")
+        if service.skill_scripts.enabled:
+            try:
+                service.skill_scripts.write(pack, clean, payload.content.encode("utf-8"))
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        else:
+            with service.skill_approvals.lock:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(payload.content, encoding="utf-8")
         return {"name": clean, "saved": True}
 
     @app.delete("/admin/v1/skill-scripts/{pack}/{script_name:path}", status_code=204)
     def delete_skill_script(pack: str, script_name: str) -> None:
+        if service.skill_scripts.enabled:
+            try:
+                service.skill_scripts.write(pack, script_name, None)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            return
         base = service._skills_library_dir()
         try:
             target = member_path(base, pack, script_name)
@@ -898,6 +923,8 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
         """
         base = service._skills_library_dir()
 
+        revisions = service.skill_scripts.revisions()
+
         def dir_entries(pack_dir):
             scripts, members = [], []
             if pack_dir.is_dir():
@@ -913,6 +940,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
                     stat = sf.stat()
                     item = {"name": sf.relative_to(pack_dir).as_posix(), "size": stat.st_size, "mtime": int(stat.st_mtime)}
                     (scripts if sf.suffix == ".py" else members).append(item)
+            scripts = service.skill_scripts.merge_metadata(pack_dir.name, scripts, revisions)
             return scripts, members
 
         packs = []
@@ -928,7 +956,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
                         break
                 packs.append({
                     "name": pack, "md": pack + ".md", "md_size": f.stat().st_size,
-                    "files": file_metadata(base, pack),
+                    "files": service.skill_scripts.merge_metadata(pack, file_metadata(base, pack), revisions),
                     "md_mtime": int(f.stat().st_mtime),
                     "scripts": scripts, "members": members,
                     "imported": entry is not None,
@@ -945,6 +973,12 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
                             "scripts": scripts, "members": members,
                             "imported": False, "enabled": None, "stale": False,
                         })
+        known = {item["name"] for item in packs}
+        for pack in sorted({name for (name, _), r in revisions.items() if r.body is not None} - known):
+            scripts, members = dir_entries(base / pack)
+            packs.append({"name": pack, "md": None, "md_size": 0, "md_mtime": None,
+                          "scripts": scripts, "members": members, "imported": False,
+                          "enabled": None, "stale": False})
         return {"packs": packs}
 
     @app.get("/admin/v1/skill-scripts-template")
@@ -1018,18 +1052,19 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
     def test_skill_script(pack: str, script_name: str, payload: _ScriptTestIn) -> dict:
         """在隔离环境测试脚本：临时 workdir，超时强杀，返回结果与进度。"""
         import tempfile
+        from contextlib import ExitStack
         from ..skills.script_runner import run_skill_script
         from ..skill_security import ScriptTrust
-        base = service._skills_library_dir()
-        try:
-            target = member_path(base, pack, script_name)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        if not target.is_file():
-            raise HTTPException(404, "脚本不存在")
-        with tempfile.TemporaryDirectory() as tmp:
-            trust = ScriptTrust(base, Path(tmp) / "trust", revocation_check=service.skill_approvals.check_revocations)
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as snapshots:
             with service.skill_approvals.lock:
+                try:
+                    base = snapshots.enter_context(service.skill_scripts.library_snapshot(pack))
+                    target = member_path(base, pack, script_name)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+                if not target.is_file():
+                    raise HTTPException(404, "脚本不存在")
+                trust = ScriptTrust(base, Path(tmp) / "trust", revocation_check=service.skill_approvals.check_revocations)
                 trust.issue(pack, base, approved_files=service.skill_approvals.approved_files(pack))
             result = run_skill_script(
                 pack=pack, script=script_name,

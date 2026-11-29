@@ -1,6 +1,7 @@
 """Administrator approval of exact file versions in the shared skill library."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import wraps
 import os
@@ -23,6 +24,7 @@ class SkillApprovals:
     def __init__(self, service):
         self.service = service
         self._lock = threading.RLock()
+        self._held = threading.local()
         with service.store.connect() as db:
             db.lock_schema()
             # Earlier per-session maintenance events did not approve a library
@@ -47,13 +49,43 @@ class SkillApprovals:
     @property
     def lock(self):
         replicas = getattr(self.service, "replicas", None)
+        if replicas:
+            return replicas.lock("skill-library")
+        return self._postgres_lock() if self.service.store.backend == "postgresql" else self._lock
+
+    @property
+    def bootstrap_lock(self):
+        # Installers seed only the disk fallback and use conflict-safe DB
+        # registration; do not serialize independent non-replica workers.
+        replicas = getattr(self.service, "replicas", None)
         return replicas.lock("skill-library") if replicas else self._lock
 
-    def source(self, pack, member):
+    @contextmanager
+    def _postgres_lock(self):
+        if getattr(self._held, "locked", False):
+            yield
+            return
+        with self.service.store.connect() as db:
+            db.advisory_session_lock("skill-library", "")
+            self._held.locked = True
+            try:
+                yield
+            finally:
+                self._held.locked = False
+
+    def source(self, pack, member, *, revisions=None):
         pack = slug(pack)
         base = self.service._skills_library_dir().resolve()
         path = member_path(base, pack, member)
         relative = path.relative_to(base / pack).as_posix()
+        scripts = self.service.skill_scripts
+        if scripts.enabled and member.endswith(".py"):
+            key = scripts.key(pack, member)
+            row = scripts.get_override(*key) if revisions is None else revisions.get(key)
+            if row is not None and key[1].startswith("scripts/"):
+                if row.body is None:
+                    raise FileNotFoundError(member)
+                return pack, key[1], row.body
         if not ((path.suffix.casefold() == ".py" and relative.startswith("scripts/"))
                 or path.name.casefold() == "config.json"):
             raise ValueError("仅支持技能 scripts/ 下的 Python 文件与 config.json")
@@ -100,7 +132,9 @@ class SkillApprovals:
             with self.service.store.connect() as db:
                 approvals = {(r["pack"], r["member"]): dict(r) for r in db.execute("SELECT * FROM skill_file_approvals")}
                 revocations = {(r["pack"], r["member"]): dict(r) for r in db.execute("SELECT * FROM skill_file_revocations")}
+            revisions = self.service.skill_scripts.revisions(pack or None)
             candidates = set(approvals) | set(revocations)
+            candidates.update(key for key, revision in revisions.items() if revision.body is not None)
             library = self.service._skills_library_dir().resolve()
             # Never traverse symlink/junction directories, including packages.
             for package in sorted(library.iterdir()) if library.is_dir() else ():
@@ -114,7 +148,15 @@ class SkillApprovals:
                     directories[:] = [name for name in directories if name != "__pycache__" and not is_link(Path(parent) / name)]
                     for name in names:
                         if name.casefold().endswith(".py") or name.casefold() == "config.json":
-                            candidates.add((package.name, (Path(parent) / name).relative_to(package).as_posix()))
+                            member = (Path(parent) / name).relative_to(package).as_posix()
+                            if self.service.skill_scripts.enabled and member.endswith(".py"):
+                                try:
+                                    key = self.service.skill_scripts.key(package.name, member)
+                                except ValueError:
+                                    key = None
+                                if key in revisions:
+                                    continue
+                            candidates.add((package.name, member))
             packs = sorted({p for p, _ in candidates})
             rows = []
             needle = q.strip().casefold()
@@ -124,7 +166,7 @@ class SkillApprovals:
                     continue
                 data, error = None, None
                 try:
-                    _, _, data = self.source(name, member)
+                    _, _, data = self.source(name, member, revisions=revisions)
                 except FileNotFoundError:
                     pass
                 except (ValueError, OSError):
