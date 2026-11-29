@@ -1,0 +1,254 @@
+"""OBS checkpoint primitives for instance-local execution (not a filesystem)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import tempfile
+from typing import BinaryIO, Protocol
+from urllib.parse import urlsplit
+import zipfile
+
+
+class CheckpointError(RuntimeError):
+    """A checkpoint could not be saved or safely made available."""
+
+
+class CheckpointConflict(CheckpointError):
+    """Another writer published a newer checkpoint."""
+
+
+class Objects(Protocol):
+    def check(self) -> None: ...
+    def put(self, key: str, source: Path) -> None: ...
+    def read(self, key: str, target: BinaryIO, limit: int) -> None: ...
+
+
+@dataclass(frozen=True)
+class Revision:
+    number: int
+    digest: str
+    size: int
+
+
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+_SHA = re.compile(r"[a-f0-9]{64}\Z")
+_ALLOWED = frozenset({"workspace", "attachments", "generate", "client", "skill_trust"})
+_WINDOWS_RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?\Z", re.I)
+_MAX_ENTRY_BYTES = 64 * 1024**2
+_MAX_TOTAL_BYTES = 256 * 1024**2
+_MAX_ARCHIVE_BYTES = _MAX_TOTAL_BYTES + 4 * 1024**2
+_MAX_ENTRIES = 4096
+
+
+def _name(raw: str) -> PurePosixPath:
+    parts = raw.split("/")
+    if (parts[0] not in _ALLOWED or len(parts) > 32 or len(raw.encode("utf-8")) > 1024
+            or any(not p or p in {".", ".."} or p.endswith((" ", "."))
+                   or _WINDOWS_RESERVED.fullmatch(p)
+                   or any(c in '\\:<>"|?*' or ord(c) < 32 for c in p)
+                   for p in parts)):
+        raise CheckpointError("Invalid workspace checkpoint path")
+    return PurePosixPath(raw)
+
+
+def _regular(path: Path) -> os.stat_result:
+    info = path.lstat()
+    if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+            or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+            or stat.S_ISREG(info.st_mode) and info.st_nlink != 1):
+        raise CheckpointError("Workspace checkpoint contains a link or special file")
+    return info
+
+
+def _copy_bounded(source, target, limit):
+    total = 0
+    while block := source.read(min(1024**2, limit - total + 1)):
+        total += len(block)
+        if total > limit:
+            raise CheckpointError("Workspace checkpoint size limit exceeded")
+        target.write(block)
+    return total
+
+
+def _digest(path: Path) -> str:
+    value = hashlib.sha256()
+    with path.open("rb") as source:
+        while block := source.read(1024**2):
+            value.update(block)
+    return value.hexdigest()
+
+
+def pack(roots: dict[str, Path], target: Path) -> None:
+    total, count = 0, 0
+    seen = set()
+    pending = sorted(roots.items(), reverse=True)
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        while pending:
+            raw, path = pending.pop()
+            name = _name(raw).as_posix()
+            info = _regular(path)
+            count += 1
+            if count > _MAX_ENTRIES or name.casefold() in seen:
+                raise CheckpointError("Workspace checkpoint has too many or colliding paths")
+            seen.add(name.casefold())
+            # Fixed metadata: same paths and exact bytes produce the same digest.
+            if stat.S_ISDIR(info.st_mode):
+                archive.writestr(name + "/", b"")
+                pending.extend((f"{name}/{child.name}", child)
+                               for child in sorted(path.iterdir(), reverse=True))
+                continue
+            entry = zipfile.ZipInfo(name)
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            with path.open("rb") as source, archive.open(entry, "w") as destination:
+                total += _copy_bounded(source, destination, min(_MAX_ENTRY_BYTES, _MAX_TOTAL_BYTES - total))
+    if target.stat().st_size > _MAX_ARCHIVE_BYTES:
+        raise CheckpointError("Workspace checkpoint archive exceeds limit")
+
+
+def unpack(source: Path, target: Path) -> None:
+    """Restore into a fresh private directory; caller publishes it only on success."""
+    target.mkdir(mode=0o700)
+    seen, directories, total = set(), set(), 0
+    try:
+        with zipfile.ZipFile(source) as archive:
+            if len(archive.infolist()) > _MAX_ENTRIES:
+                raise CheckpointError("Workspace checkpoint has too many paths")
+            for entry in archive.infolist():
+                relative = _name(entry.filename.removesuffix("/"))
+                raw = relative.as_posix()
+                folded = raw.casefold()
+                if (folded in seen or len(relative.parts) > 1
+                        and relative.parent.as_posix() not in directories):
+                    raise CheckpointError("Workspace checkpoint has invalid directory ordering")
+                seen.add(folded)
+                mode = stat.S_IFMT(entry.external_attr >> 16)
+                if mode not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
+                    raise CheckpointError("Workspace checkpoint contains an unsafe entry")
+                destination = target.joinpath(*relative.parts)
+                if entry.is_dir():
+                    if entry.file_size:
+                        raise CheckpointError("Workspace checkpoint directory contains bytes")
+                    destination.mkdir()
+                    directories.add(raw)
+                else:
+                    budget = min(_MAX_ENTRY_BYTES, _MAX_TOTAL_BYTES - total)
+                    if entry.file_size > budget:
+                        raise CheckpointError("Workspace checkpoint size limit exceeded")
+                    with archive.open(entry) as body, destination.open("xb") as output:
+                        actual = _copy_bounded(body, output, budget)
+                    if actual != entry.file_size:
+                        raise CheckpointError("Workspace checkpoint archive size mismatch")
+                    total += actual
+    except BaseException:
+        shutil.rmtree(target)
+        raise
+
+
+class ObsObjects:
+    """Native Huawei OBS adapter. Credentials never enter runtime tool settings."""
+
+    def __init__(self, endpoint, bucket, prefix, access_key, secret_key, *, token=None, ca_file=None):
+        endpoint_parts = urlsplit(endpoint)
+        if (endpoint_parts.scheme != "https" or not endpoint_parts.hostname
+                or endpoint_parts.username or endpoint_parts.password
+                or endpoint_parts.path not in ("", "/") or endpoint_parts.query or endpoint_parts.fragment):
+            raise ValueError("OBS requires an HTTPS endpoint without path or credentials")
+        if not bucket or not access_key or not secret_key or not prefix or any(
+            not _TOKEN.fullmatch(segment) for segment in prefix.split("/")
+        ):
+            raise ValueError("OBS bucket, namespace and credentials are required")
+        try:
+            from obs import ObsClient
+        except ImportError as exc:
+            raise ValueError("Install umeko[obs] for OBS checkpoints") from exc
+        self.client = ObsClient(access_key_id=access_key, secret_access_key=secret_key,
+                                security_token=token, server=endpoint, ssl_verify=ca_file or True,
+                                timeout=20, max_retry_count=1)
+        self.bucket, self.prefix = bucket, prefix
+
+    @staticmethod
+    def _ok(result, operation):
+        if result is None or not 200 <= result.status < 300:
+            raise CheckpointError(f"OBS {operation} failed")
+
+    def check(self):
+        self._ok(self.client.headBucket(self.bucket), "bucket check")
+
+    def put(self, key, source):
+        self._ok(self.client.putFile(self.bucket, f"{self.prefix}/{key}", str(source)), "upload")
+
+    def read(self, key, target, limit):
+        result = self.client.getObject(self.bucket, f"{self.prefix}/{key}", loadStreamInMemory=False)
+        self._ok(result, "download")
+        stream = result.body.response
+        try:
+            _copy_bounded(stream, target, limit)
+        finally:
+            stream.close()
+
+
+class Checkpoints:
+    """DB index of immutable bundles. Publication checks the live writer lease and expected revision."""
+
+    def __init__(self, runtime, objects: Objects):
+        self.runtime, self.store, self.objects = runtime, runtime.store, objects
+        with self.store.connect() as db:
+            db.lock_schema()
+            db.execute("""
+              CREATE TABLE IF NOT EXISTS replica_workspace_checkpoints(
+                session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
+                revision BIGINT NOT NULL, digest TEXT NOT NULL, size BIGINT NOT NULL
+              )
+            """)
+
+    @staticmethod
+    def _key(session_id, digest):
+        if not _TOKEN.fullmatch(session_id) or not _SHA.fullmatch(digest):
+            raise CheckpointError("Invalid workspace checkpoint identifier")
+        return f"sessions/{session_id}/{digest}.zip"
+
+    def current(self, session_id):
+        with self.store.connect() as db:
+            row = db.execute("SELECT revision,digest,size FROM replica_workspace_checkpoints WHERE session_id=?",
+                             (session_id,)).fetchone()
+        return Revision(row["revision"], row["digest"], row["size"]) if row else None
+
+    def publish(self, session_id, expected: Revision | None, roots: dict[str, Path]) -> Revision:
+        with tempfile.TemporaryDirectory(prefix="umeko-checkpoint-") as directory:
+            archive = Path(directory) / "checkpoint.zip"
+            pack(roots, archive)
+            digest, size = _digest(archive), archive.stat().st_size
+            if expected is None or (digest, size) != (expected.digest, expected.size):
+                self.objects.put(self._key(session_id, digest), archive)
+        with self.store.connect() as db:
+            self.runtime.require_owner(db)
+            if expected is None:
+                row = db.execute("""
+                    INSERT INTO replica_workspace_checkpoints VALUES(?,1,?,?)
+                    ON CONFLICT(session_id) DO NOTHING RETURNING revision
+                    """, (session_id, digest, size)).fetchone()
+            else:
+                advance = int((digest, size) != (expected.digest, expected.size))
+                row = db.execute("""
+                    UPDATE replica_workspace_checkpoints SET revision=revision+?,digest=?,size=?
+                    WHERE session_id=? AND revision=? AND digest=? AND size=? RETURNING revision
+                    """, (advance, digest, size, session_id, expected.number, expected.digest, expected.size)).fetchone()
+            if row is None:
+                raise CheckpointConflict("Workspace checkpoint changed; retry from the committed revision")
+            return Revision(row[0], digest, size)
+
+    def restore(self, session_id, revision: Revision, target: Path):
+        if not 0 < revision.size <= _MAX_ARCHIVE_BYTES:
+            raise CheckpointError("Invalid workspace checkpoint size")
+        with tempfile.TemporaryDirectory(prefix="umeko-checkpoint-") as directory:
+            archive = Path(directory) / "checkpoint.zip"
+            with archive.open("wb") as output:
+                self.objects.read(self._key(session_id, revision.digest), output, revision.size)
+            if archive.stat().st_size != revision.size or _digest(archive) != revision.digest:
+                raise CheckpointError("Workspace checkpoint failed its SHA-256 or size check")
+            unpack(archive, target)

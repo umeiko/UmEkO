@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2,<4"]
+obs = ["esdk-obs-python>=3.26.6,<4"]
 drawio = ["umeko-drawio>=0.2.1,<0.3"]
 server = [
     "fastapi>=0.110.0",
