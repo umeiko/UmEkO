@@ -152,8 +152,11 @@ def create_app(
     ui_dir = ui_directory(settings)
     base_path = normalize_base_path(settings.base_path)
     data_root = data_root if data_root is not None else settings.data_root
+    mcp_ready = False
+
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal mcp_ready
         if operations_logs is not None:
             operations_logs.start()
         try:
@@ -164,10 +167,14 @@ def create_app(
             async with AsyncExitStack() as protocols:
                 with startup_phase("protocols"):
                     await protocols.enter_async_context(mcp_server.session_manager.run())
-                journal = current_journal()
-                if journal is not None:
-                    journal.record("lifespan", "ready")
-                yield
+                mcp_ready = True
+                try:
+                    journal = current_journal()
+                    if journal is not None:
+                        journal.record("lifespan", "ready")
+                    yield
+                finally:
+                    mcp_ready = False
         except Exception as exc:
             if operations_logs is not None:
                 operations_logs.record("exception", error=exc)
@@ -282,6 +289,11 @@ def create_app(
                 metadata = public_base(settings, request) + "/.well-known/oauth-protected-resource/mcp"
                 return JSONResponse({"detail": "需要有效的服务凭据"}, status_code=401,
                                     headers={"WWW-Authenticate": f'Bearer resource_metadata="{metadata}"' if path == "/mcp" else "Bearer"})
+            if path == "/mcp" and not mcp_ready:
+                return JSONResponse(
+                    {"detail": "MCP runtime is not ready", "code": "mcp_lifespan_unavailable"},
+                    status_code=503, headers={"Retry-After": "5", "Cache-Control": "no-store"},
+                )
             definition = request.state.agent_definition
             request.state.principal = {**principal, "agent_id": definition["id"],
                                        "agent_definition": definition}

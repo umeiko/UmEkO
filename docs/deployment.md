@@ -267,23 +267,20 @@ python -m umeko.startup_diagnostics < container.log > umeko-startup.json
 对于 **A2A/UmEkO 嵌入现有 ASGI 服务** 的情况，宿主可显式采用 `ManagedRuntime`。它在宿主事件循环内启动子应用，并在启动完成前或失败时向挂载路径返回 503；宿主自身的健康检查和其他路由不受影响。宿主须使用工厂创建全新子应用，不应捕获已构造好的子应用。以下示意假定 `build_umeko_app` 返回全新的 `create_app(...)`，`require_ops_admin` 是宿主现有的运维管理员鉴权依赖（Cookie 鉴权还须做 CSRF 防护）：
 
 ```python
-from contextlib import asynccontextmanager
-
 from fastapi import FastAPI
-from umeko.server.managed_runtime import ManagedRuntime
+from umeko.server.managed_runtime import mount_managed_runtime
 
-runtime = ManagedRuntime(build_umeko_app)
-
-@asynccontextmanager
-async def lifespan(_host):
-    async with runtime.lifespan():
-        yield
-
-host = FastAPI(lifespan=lifespan)
-host.mount("/engine", runtime)  # 用部署已有的业务挂载路径
-host.include_router(runtime.operations_router(authorize=require_ops_admin),
-                    prefix="/internal/umeko")
+host = FastAPI()  # 现有宿主可保留原有 lifespan
+runtime = mount_managed_runtime(
+    host, "/engine", build_umeko_app,
+    operations_prefix="/internal/umeko", authorize=require_ops_admin,
+)
 ```
+
+在构造每个 worker 的宿主应用时调用一次挂载助手，且部署配置不得关闭 ASGI lifespan。
+不要先 `host.mount("/engine", create_app(...))` 再重复挂载，也不要对同一 runtime 手工进入 lifespan。
+如果只挂载子应用，FastAPI 不会替它运行 startup；此时授权后的 MCP 请求返回
+`503 mcp_lifespan_unavailable`（而不是 SDK 的 500），必须修复宿主挂载才能恢复。独立 Uvicorn 启动无需改接入代码。
 
 在反向代理上只允许从内网运维入口访问 `/internal/umeko`，不要将其暴露在公开 ALB；独立端口也须转发到宿主的事件循环，不能在另外一个 Uvicorn 线程直接控制子应用。若宿主有多级前缀，请保留正确的 ASGI `root_path` 和对外机器协议路径。嵌入应用应开启 `umeko.startup_diagnostics` 的 INFO 日志以保留成功阶段。
 

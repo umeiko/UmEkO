@@ -76,12 +76,29 @@ OBS 失败不阻断业务。队列、单次上传与查询均有上限，故障�
 若网关提供 UUID 或十六进制格式的 `X-Request-ID`，UmEkO 会回显用于关联。让受信网关覆盖外部同名头，
 利用网关日志对照 HTTP 状态、上游状态和命中副本。请求 ID 不是认证信息，不能代替 ALB 日志。
 `mcp_lifespan_missing` 表示 MCP SDK 报告任务组未初始化，需核对命中 worker 的子应用 lifespan。
+新版本遇到子应用尚未启动时，MCP 会直接返回 `503`、`code=mcp_lifespan_unavailable` 和 `Retry-After: 5`，
+不会执行 MCP 工具。反复出现该代码时要修复宿主启动，不要仅靠客户端重试。
 其他错误按异常类型、栈帧、实例和 PID 对照一条同方法的成功请求，不要仅凭失败比例判断故障节点。
 
 ### 启动诊断和热重试
 
 `ManagedRuntime` 是可选的嵌入式运行方式。宿主需在自身 lifespan 中管理它，并通过
 `runtime.operations_router(authorize=...)` 把上述三个运维接口挂到私有前缀。
+推荐注册方式（保留 FastAPI 宿主原有的 lifespan）：
+
+```python
+from umeko.server.managed_runtime import mount_managed_runtime
+
+runtime = mount_managed_runtime(
+    host, "/engine", build_umeko_app,
+    operations_prefix="/internal/umeko", authorize=require_ops_admin,
+)
+```
+
+`build_umeko_app` 既有工厂必须每次返回新建子应用；`require_ops_admin` 使用宿主现有管理员鉴权。
+如不传 `operations_prefix` 和 `authorize`，只挂载业务路由，不开放运维接口。
+在每个 worker 构造宿主时注册一次，保留 ASGI lifespan；不要重复 `host.mount()` 或手动启动同一 runtime。
+
 表中 `/internal/umeko` 是示例，不是默认开放的端口或地址。宿主仍须阻止公网 ALB 转发这些路由。
 子应用未成功启动时，启动诊断仍可用；如果构造前就失败，日志查询须通过另一已配置实例或由宿主提前注入日志读取器。
 
