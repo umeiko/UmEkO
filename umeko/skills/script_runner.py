@@ -252,7 +252,8 @@ def _execute_script(
         command = ([sys.executable, "--run-skill-script", pack, script]
                    if getattr(sys, "frozen", False) else [sys.executable, "-I", "-B", "-c", bootstrap, str(target)])
         environment = {key: value for key, value in os.environ.items()
-                       if key not in {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT"}}
+                       if key not in {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT"}
+                       and not key.upper().startswith("UMEKO_OBS_")}
         environment.update(PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1", UMEKO_SKILL_DIR=str(directory))
         proc = subprocess.Popen(
             command,

@@ -5,12 +5,12 @@ import asyncio
 import base64
 import json
 from ipaddress import ip_address
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from fastapi import HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -142,13 +142,25 @@ def add_task_routes(app, settings, tasks, identities):
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    def virtual_response(item):
+        body, media, name = item
+        return Response(body, media_type=media, headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": "attachment; filename*=utf-8''" + quote(name, safe=""),
+        })
+
     @app.get("/v1/tasks/{task_id}/artifacts/{artifact_id}/content", tags=["machine tasks"])
     def download_artifact(task_id: str, artifact_id: str, request: Request):
         try:
+            virtual = tasks.virtual_content(request.state.principal, task_id, artifact_id=artifact_id)
+            if virtual is not None:
+                return virtual_response(virtual)
             path, media_type = tasks.artifact(request.state.principal, task_id, artifact_id)
             return FileResponse(path, media_type=media_type, filename=path.name, headers={"Cache-Control": "private, no-store"})
         except (KeyError, PermissionError) as exc:
             raise api_error(exc) from exc
+        except OSError:
+            raise HTTPException(503, "虚拟工作区暂不可读") from None
 
     @app.get("/v1/tasks/{task_id}/files", tags=["machine tasks"])
     def list_file(task_id: str, request: Request, directory_id: int | None = Query(None, ge=1)):
@@ -160,12 +172,17 @@ def add_task_routes(app, settings, tasks, identities):
     @app.get("/v1/tasks/{task_id}/files/{file_id}/content", tags=["machine tasks"])
     def download_file(task_id: str, file_id: int, request: Request):
         try:
+            virtual = tasks.virtual_content(request.state.principal, task_id, file_id=file_id)
+            if virtual is not None:
+                return virtual_response(virtual)
             path, media_type, name, temporary = tasks.download_file(request.state.principal, task_id, file_id)
             return FileResponse(path, media_type=media_type, filename=name,
                                 background=BackgroundTask(path.unlink, missing_ok=True) if temporary else None,
                                 headers={"Cache-Control": "private, no-store"})
         except (KeyError, ValueError, PermissionError) as exc:
             raise api_error(exc) from exc
+        except OSError:
+            raise HTTPException(503, "虚拟工作区暂不可读") from None
 
     def resource_metadata(request):
         base = public_base(settings, request)

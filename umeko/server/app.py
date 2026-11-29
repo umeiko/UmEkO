@@ -168,6 +168,9 @@ def create_app(
     with service.skill_approvals.lock:
         install_builtin_agents(service.agent_registry, service._skills_library_dir())
     service.agent_card = AgentCards(store)
+    if experimental_task_checkpoint is None:
+        from ..host.virtual_workspace import configured_checkpoint
+        experimental_task_checkpoint = configured_checkpoint(store)
     service.task_service = TaskService(service, settings, experimental_checkpoint=experimental_task_checkpoint)
     service.resource_monitor = ResourceMonitor(service, service.task_service)
     app.state.task_service = service.task_service

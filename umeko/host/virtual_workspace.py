@@ -132,11 +132,13 @@ class Snapshot:
 class DatabaseWorkspace:
     """SQL stores the authoritative manifest; payloads may be stored in OBS."""
 
-    def __init__(self, database, workspace_id: str, *, blobs: BlobStore | None = None):
+    def __init__(self, database, workspace_id: str, *, blobs: BlobStore | None = None, create=True):
         if not _TOKEN.fullmatch(workspace_id):
             raise ValueError("workspace_id must be a server-assigned UUID hex")
         self.database, self.workspace_id, self.blobs = database, workspace_id, blobs
         self.storage_id = "sql" if blobs is None else "obs:" + blobs.namespace
+        if not create:
+            return
         with database.connect() as db:
             db.lock_schema()
             binary = "BYTEA" if db.postgres else "BLOB"
@@ -298,12 +300,77 @@ class VirtualTaskCheckpoint:
     def __init__(self, database, *, blobs=None):
         self.database, self.blobs = database, blobs
 
-    def workspace(self, task_id):
+    def workspace(self, task_id, *, create=True):
         if not task_id.startswith("task_"):
             raise ValueError("非法实验任务标识")
-        return DatabaseWorkspace(self.database, task_id.removeprefix("task_"), blobs=self.blobs)
+        return DatabaseWorkspace(self.database, task_id.removeprefix("task_"), blobs=self.blobs, create=create)
 
+    def stage_inputs(self, task_id, contents):
+        workspace = self.workspace(task_id)
+        base = workspace.snapshot()
+        entries = dict(base.entries)
+        if contents:
+            entries["attachments/.pending"] = None
+        for index, body in enumerate(contents):
+            entries[f"attachments/.pending/{index}"] = body
+        workspace.commit(base, entries)
+
+    def input_bodies(self, task_id, details):
+        snapshot = self.workspace(task_id, create=False).snapshot()
+        result = []
+        for index, item in enumerate(details):
+            data = snapshot.entries.get(f"attachments/.pending/{index}")
+            if data is None or len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
+                raise OSError("任务输入的虚拟工作区校验失败")
+            result.append(data)
+        return result
     def __call__(self, task_id, root):
         entries = capture_projection(root)
         workspace = self.workspace(task_id)
         return workspace.commit(workspace.snapshot(), entries)
+
+
+def configured_checkpoint(store):
+    """Read the optional server-only workspace configuration after dotenv loading."""
+    import os
+    from urllib.parse import urlsplit
+
+    backend = os.environ.get("UMEKO_TASK_WORKSPACE_BACKEND", "disk").strip().lower()
+    if backend == "disk":
+        return None
+    if backend == "sql":
+        return VirtualTaskCheckpoint(store)
+    if backend != "obs":
+        raise ValueError("UMEKO_TASK_WORKSPACE_BACKEND must be disk, sql or obs")
+
+    def required(suffix):
+        key = "UMEKO_OBS_" + suffix
+        value = os.environ.get(key, "").strip()
+        if not value:
+            raise ValueError(f"{key} is required for the obs backend")
+        return value
+
+    endpoint = required("ENDPOINT")
+    parsed = urlsplit(endpoint)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise ValueError("UMEKO_OBS_ENDPOINT must be an HTTPS service origin")
+    bucket, namespace = required("BUCKET"), required("NAMESPACE")
+    access_key, secret_key = required("ACCESS_KEY_ID"), required("SECRET_ACCESS_KEY")
+    try:
+        from obs import ObsClient
+    except ImportError:
+        raise RuntimeError("The obs backend requires esdk-obs-python") from None
+    ca_file = os.environ.get("UMEKO_OBS_CA_FILE", "").strip()
+    if ca_file:
+        from pathlib import Path
+        if not Path(ca_file).is_file():
+            raise ValueError("UMEKO_OBS_CA_FILE must point to an existing PEM file")
+    client = ObsClient(
+        access_key_id=access_key, secret_access_key=secret_key, server=endpoint,
+        security_token=os.environ.get("UMEKO_OBS_SECURITY_TOKEN") or None, ssl_verify=ca_file or True,
+    )
+    return VirtualTaskCheckpoint(store, blobs=ObsBlobs(
+        client, bucket, prefix=os.environ.get("UMEKO_OBS_PREFIX", "umeko-experimental"),
+        namespace=f"{endpoint.rstrip('/').lower()}:{namespace}",
+    ))

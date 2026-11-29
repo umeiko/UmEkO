@@ -96,5 +96,6 @@ nav:
       - 管理接口完整参考: api/reference-admin.md
       - 数据结构: api/schemas.md
   - 部署指南: deployment.md
+  - 虚拟工作区实验: virtual-workspace-experiment.md
   - 前端开发: frontend.md
   - 文档维护: contributing.md

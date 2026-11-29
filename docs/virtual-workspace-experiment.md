@@ -10,8 +10,35 @@
 
 运行 `pytest tests/test_virtual_workspace_experiment.py -q`。仓库原有 PostgreSQL 测试环境变量同样适用。OBS 路径通过 SDK 形状的测试替身验收，不等同于真实桶的认证、网络和一致性测试。
 
+## 部署到独立 beta 实例
+
+原型当前仅支持单实例任务所有权，不能和 `UMEKO_REPLICA_MODE=true` 一起启动。在独立 beta 实例显式启用文件服务；既有磁盘任务不自动迁移。
+
+```dotenv
+UMEKO_TASK_WORKSPACE_BACKEND=obs
+UMEKO_REPLICA_MODE=false
+UMEKO_TASK_WORKERS=1
+UMEKO_OBS_ENDPOINT=https://obs-beta.example.com
+UMEKO_OBS_BUCKET=umeko-beta-private
+UMEKO_OBS_PREFIX=umeko-beta
+UMEKO_OBS_NAMESPACE=beta
+# 从部署密钥注入，不提交值：UMEKO_OBS_ACCESS_KEY_ID、UMEKO_OBS_SECRET_ACCESS_KEY
+# 临时 AK/SK 可额外注入 UMEKO_OBS_SECURITY_TOKEN
+# 内网 CA：UMEKO_OBS_CA_FILE=/path/to/trusted-root.pem
+```
+
+镜像中安装 Huawei OBS Python SDK（`pip install esdk-obs-python`）；使用私有桶和最小读写权限。服务端不向 Skill 子进程转发 OBS 配置；Skill 私有运行目录不是通用进程沙箱。建议用 PostgreSQL 存清单并固定 endpoint、namespace、桶及前缀。无 OBS 凭据可用 `UMEKO_TASK_WORKSPACE_BACKEND=sql` 验证 SQL 文件服务。此阶段未把所有线上会话切到文件服务默认值；`disk` 仅是现有部署的兼容路径。
+
+beta 建议验收：
+
+1. A2A 提交实际图片并从内网 HTTP 下载一个合成文件；MCP 提交任务并读取结果。
+2. 比对生成文件、下载文件和原始图的 SHA-256，不用 OBS ETag 代替。重启服务并移开原任务的临时文件，确认已声明的常规产物链接仍能下载。
+3. 让 OBS 临时不可达，验证已使用 OBS 的产物返回 503 而不是切回本地旧数据；验证无权限主体仍只能得到拒绝。
+4. 不在同一工作区切换 SQL 和 OBS。停止新流量、保留老工作区读取或显式迁移，再调整选项。
+
+现阶段现有 Web 会话、进行中的工作区读取、长任务接管、临时工作台续聊、目录 ZIP、断点续传与回收仍不属于此默认切换。普通机器产物链接可从已提交的文件服务读取，不要求原始任务目录存在。
 ## A2A / MCP 本地联调
 
-可给实验实例传入 `create_app(..., experimental_task_checkpoint=VirtualTaskCheckpoint(...))`。兼容路径在当前任务的临时本地投影中运行，任务成功前将三个工作区目录提交对象存储清单；不改变默认机器协议及生产部署。常规上传、执行期间的读写与协议附件下载仍使用执行实例的投影。上传/下载全量改为对象后端、失败任务恢复、多 worker 进程所有权和持久任务 TTL 回收不在这次协议试验范围内。
+可给实验实例传入 `create_app(..., experimental_task_checkpoint=VirtualTaskCheckpoint(...))`。兼容路径在当前任务的临时本地投影中运行，任务成功前将三个工作区目录提交对象存储清单；不改变默认机器协议及生产部署。单次任务的输入附件先上传，再允许调度；执行期间的读写与目录下载仍使用执行实例的投影。已登记的普通产物从文件服务读取，不回退到本地盘。普通 Web 会话的上传/下载全量改为对象后端、失败任务恢复、多 worker 进程所有权和持久任务 TTL 回收不在这次协议试验范围内。
 
 `python scripts/virtual_workspace_live.py --fixture-bind <私有测试虚拟网卡IPv4>` 使用 SDK 走真正的 A2A 和 MCP HTTP 协议，另起回环 HTTP 对象服务，并尝试用 Kimi 测试合成图片与私有测试网卡上的合成 HTTP 文本下载。先在隔离虚拟环境安装 `boto3`；可选 `moto[server]`。没有 Moto 时脚本使用只支持此次 PUT/GET 验收的本地 HTTP 测试服务，不将其视为 Huawei OBS 实例。Kimi 密钥通过终端隐藏输入给固定的官方 API；不要写入文件或命令行。

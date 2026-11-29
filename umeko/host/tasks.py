@@ -128,6 +128,12 @@ class TaskService:
                 db.execute("UPDATE service_tasks SET request_key=idempotency_key")
             if "file_manifest_json" not in columns:
                 db.execute("ALTER TABLE service_tasks ADD COLUMN file_manifest_json TEXT")
+            if "virtual_input" not in columns:
+                db.execute("ALTER TABLE service_tasks ADD COLUMN virtual_input INTEGER NOT NULL DEFAULT 0")
+            if "input_ready" not in columns:
+                db.execute("ALTER TABLE service_tasks ADD COLUMN input_ready INTEGER NOT NULL DEFAULT 1")
+            if "virtual_checkpoint" not in columns:
+                db.execute("ALTER TABLE service_tasks ADD COLUMN virtual_checkpoint INTEGER NOT NULL DEFAULT 0")
             if "result_json" not in columns:
                 db.execute("ALTER TABLE service_tasks ADD COLUMN result_json TEXT")
             if self.replicas and "owner_id" not in columns:
@@ -157,6 +163,13 @@ class TaskService:
         with self.store.connect() as db:
             db.begin_write()
             self._recover_interrupted(db)
+            if self.replicas is None:
+                for row in db.execute("SELECT id FROM service_tasks WHERE status='queued' AND input_ready=0"):
+                    error = "服务重启，输入上传已中断；请重新提交"
+                    stamp = now()
+                    db.execute("UPDATE service_tasks SET status='failed', error=?, updated_at=?, completed_at=? WHERE id=?",
+                               (error, stamp, stamp, row["id"]))
+                    self._event(db, row["id"], "task.failed", {"error": error})
         self._executor = ThreadPoolExecutor(max_workers=self.settings.task_workers, thread_name_prefix="umeko-task")
         self._thread = threading.Thread(target=self._schedule, name="umeko-task-scheduler", daemon=True)
         self._thread.start()
@@ -219,6 +232,11 @@ class TaskService:
         owner = require_scope(principal, "tasks:create")
         agent_id = principal.get("agent_id", "")
         normalized, contents = validate_input(payload)
+        virtual = self.experimental_checkpoint
+        if virtual is not None:
+            from .virtual_workspace import MAX_FILE
+            if any(len(body) > MAX_FILE for body in contents):
+                raise TaskInputError("FILE_TOO_LARGE", "虚拟工作区单个附件不能超过 8 MiB。", "files")
         if idempotency_key is not None and (not isinstance(idempotency_key, str)
                                            or not 1 <= len(idempotency_key) <= 200):
             raise ValueError("幂等键须为 1–200 字符")
@@ -259,19 +277,36 @@ class TaskService:
                 raise QueueFull("任务队列已满，请稍后重试")
             directory = self._directory(task_id)
             try:
-                directory.mkdir()
-                for i, content in enumerate(contents):
-                    (directory / str(i)).write_bytes(content)
+                if virtual is None:
+                    directory.mkdir()
+                    for i, content in enumerate(contents):
+                        (directory / str(i)).write_bytes(content)
                 db.execute("INSERT INTO service_tasks(id,user_id,source,context_id,status,input_json,"
-                           "request_hash,request_key,created_at,updated_at,expires_at,caller_ip,agent_id,workspace_token) "
-                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (task_id, owner, source, context_id or "ctx_" + uuid.uuid4().hex,
-                            "queued", json.dumps(normalized, ensure_ascii=False), fingerprint, idempotency_key, stamp, stamp, expires, caller_ip, agent_id, secrets.token_urlsafe(32)))
+                           "request_hash,request_key,created_at,updated_at,expires_at,caller_ip,agent_id,workspace_token,virtual_input,input_ready) "
+                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (task_id, owner, source, context_id or "ctx_" + uuid.uuid4().hex,
+                            "queued", json.dumps(normalized, ensure_ascii=False), fingerprint, idempotency_key, stamp, stamp, expires, caller_ip, agent_id, secrets.token_urlsafe(32), int(virtual is not None), int(virtual is None)))
                 self._event(db, task_id, "task.queued", {})
             except BaseException:
                 self._remove_staging(task_id)
                 raise
             row = db.execute("SELECT * FROM service_tasks WHERE id=?", (task_id,)).fetchone()
             result = self._view(db, row)
+        if virtual is not None:
+            try:
+                virtual.stage_inputs(task_id, contents)
+            except Exception:
+                failed = now()
+                error = "虚拟工作区暂不可写，任务未开始"
+                with self.store.connect() as db:
+                    db.begin_write()
+                    update = db.execute("UPDATE service_tasks SET status='failed',error=?,updated_at=?,completed_at=? "
+                                        "WHERE id=? AND status='queued'", (error, failed, failed, task_id))
+                    if update.rowcount:
+                        self._event(db, task_id, "task.failed", {"error": error})
+                    result = self._view(db, db.execute("SELECT * FROM service_tasks WHERE id=?", (task_id,)).fetchone())
+                return self._visible(result, principal)
+            with self.store.connect() as db:
+                db.execute("UPDATE service_tasks SET input_ready=1 WHERE id=? AND status='queued'", (task_id,))
         self._wake.set()
         logger.info("Machine task submitted: id=%s agent_id=%s source=%s caller_id=%s caller_ip=%s", task_id, agent_id or "default", source, owner, caller_ip or "unknown")
         return self._visible(result, principal)
@@ -484,6 +519,38 @@ class TaskService:
         db.execute("DELETE FROM service_task_events WHERE task_id=? AND id NOT IN "
                    "(SELECT id FROM service_task_events WHERE task_id=? ORDER BY id DESC LIMIT 500)", (task_id, task_id))
 
+    def virtual_content(self, principal, task_id, *, artifact_id=None, file_id=None):
+        """Read previously checkpointed regular files without a local session path."""
+        owner = require_scope(principal, "artifacts:read")
+        with self.store.connect() as db:
+            task = self._owned(db, task_id, owner, principal.get("agent_id", ""))
+            if not task["virtual_checkpoint"]:
+                return None  # Disk remains authoritative for old/default tasks.
+            if self._workspace_expired(task):
+                raise KeyError("临时节点已过期，文件已不可读取")
+            if artifact_id is not None:
+                row = db.execute("SELECT path,media_type FROM service_task_artifacts WHERE task_id=? AND id=?",
+                                 (task_id, artifact_id)).fetchone()
+                kind = "file"
+            else:
+                row = db.execute("SELECT path,type FROM service_task_file_refs WHERE task_id=? AND file_id=?",
+                                 (task_id, file_id)).fetchone()
+                kind = row["type"] if row else None
+            if row is None:
+                raise KeyError("文件不存在")
+            if kind != "file":
+                return None  # Directory downloads still use the existing ZIP path.
+            relative = row["path"]
+            name = PurePosixPath(relative).name
+            media = (row["media_type"] if artifact_id is not None else mimetypes.guess_type(name)[0])
+        if self.experimental_checkpoint is None:
+            raise OSError("该任务的虚拟工作区后端未启用")
+        try:
+            body = self.experimental_checkpoint.workspace(task_id, create=False).read_file(relative)
+        except Exception as exc:
+            raise OSError("该任务的虚拟工作区暂不可读") from exc
+        return body, media or "application/octet-stream", name
+
     def artifact(self, principal, task_id, artifact_id) -> tuple[Path, str]:
         owner = require_scope(principal, "artifacts:read")
         with self.store.connect() as db:
@@ -582,6 +649,16 @@ class TaskService:
             return result
 
     def file_info(self, principal, task_id, file_id):
+        try:
+            virtual = self.virtual_content(principal, task_id, file_id=file_id)
+        except PermissionError:
+            raise
+        except OSError:
+            raise ValueError("虚拟工作区暂不可读") from None
+        if virtual is not None:
+            body, media, name = virtual
+            return {"task_id": task_id, "file_id": file_id, "name": name,
+                    "type": "file", "size": len(body), "media_type": media}
         with self.store.connect() as db:
             _, root = self._file_context(db, principal, task_id)
             path, kind, info = self._file_ref(db, root, task_id, file_id)
@@ -672,7 +749,7 @@ class TaskService:
                         db.begin_write()
                         if self.replicas:
                             self.replicas.require_owner(db)
-                        rows = db.execute("SELECT id FROM service_tasks WHERE status='queued' ORDER BY created_at LIMIT ?",
+                        rows = db.execute("SELECT id FROM service_tasks WHERE status='queued' AND input_ready=1 ORDER BY created_at LIMIT ?",
                                           (available,)).fetchall()
                         for row in rows:
                             if self.replicas:
@@ -725,8 +802,14 @@ class TaskService:
                 db.execute("UPDATE agent_sessions SET purpose='task' WHERE id=?", (session.id,))
             if payload["model_id"]:
                 self.store.set_session_model_override(session.id, payload["model_id"])
-            attachments = [self.service.save_file(session.id, item["name"], (self._directory(task_id) / str(i)).read_bytes())[0]
-                           for i, item in enumerate(payload["files"])]
+            if row["virtual_input"]:
+                if self.experimental_checkpoint is None:
+                    raise RuntimeError("该任务的虚拟工作区后端未启用")
+                bodies = self.experimental_checkpoint.input_bodies(task_id, payload["files"])
+            else:
+                bodies = ((self._directory(task_id) / str(i)).read_bytes() for i in range(len(payload["files"])))
+            attachments = [self.service.save_file(session.id, item["name"], data)[0]
+                           for item, data in zip(payload["files"], bodies)]
             with self.store.connect() as db:
                 db.begin_write()
                 self._verify_task_owner(db, task_id)
@@ -772,6 +855,8 @@ class TaskService:
                 self._verify_task_owner(db, task_id)
                 if status == "completed":
                     reply = self._record_results(db, task_id, session, run)["text"]
+                    if self.experimental_checkpoint is not None:
+                        db.execute("UPDATE service_tasks SET virtual_checkpoint=1 WHERE id=?", (task_id,))
                 expires = (datetime.now(timezone.utc) + timedelta(seconds=self.settings.task_retention_seconds)).isoformat()
                 db.execute("UPDATE service_tasks SET status=?,reply=?,error=?,updated_at=?,completed_at=?,expires_at=? WHERE id=?",
                            (status, reply, error, stamp, stamp, expires, task_id))
