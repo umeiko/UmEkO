@@ -450,10 +450,33 @@ def test_application_continues_session_after_replica_and_disk_loss(tmp_path, tes
         assert not list(tmp_path.rglob(".umeko-replica-volume-*"))
 
 
+def _assert_inflight_workspace_reads(client, peer, route):
+    for reader in (client, peer, client, peer):
+        tree = reader.get(route + "/tree")
+        assert tree.status_code == 200, tree.text
+        assert "report.txt" in tree.text and "draft.html" not in tree.text
+        assert reader.get(route + "/files/raw/generate/draft.html").status_code == 404
+        assert reader.get(route + "/files/content", params={"path": "generate/report.txt"}).content == b"original"
+
+
+def _assert_published_workspace_reads(client, peer, route):
+    for reader in (peer, client, peer, client):
+        tree = reader.get(route + "/tree")
+        assert tree.status_code == 200 and "draft.html" in tree.text
+        assert b"style.css" in reader.get(route + "/files/raw/generate/draft.html").content
+        assert reader.get(route + "/files/raw/generate/style.css").content == b"body {}"
+        assert reader.get(route + "/files/download", params={"path": "generate/style.css"}).content == b"body {}"
+    for _ in range(5):
+        error = peer.get(route + "/files/raw/generate/style.css", headers={"Range": "bytes=900-999"})
+        assert error.status_code == 416
+    assert peer.get(route + "/files/raw/generate/style.css").content == b"body {}"
+
+
 def test_machine_workspace_capability_continues_on_clean_replica(tmp_path, test_database_url, monkeypatch):
     if not test_database_url:
         pytest.skip("PostgreSQL replica integration")
     from shutil import rmtree
+    from threading import Event
     from urllib.parse import urlsplit
 
     from fastapi.testclient import TestClient
@@ -471,9 +494,18 @@ def test_machine_workspace_capability_continues_on_clean_replica(tmp_path, test_
         def check(self):
             pass
 
+    draft_written, release_draft = Event(), Event()
+
     def chat(agent, prompt, images=None):
         report = agent._output_root / "generate" / "report.txt"
-        if prompt.startswith("continue"):
+        if prompt.startswith("hold"):
+            generate = report.parent
+            (generate / "draft.html").write_text('<link rel="stylesheet" href="style.css">', encoding="utf-8")
+            (generate / "style.css").write_bytes(b"body {}")
+            draft_written.set()
+            assert release_draft.wait(20), "Test did not release the active run"
+            note = b"original"
+        elif prompt.startswith("continue"):
             assert report.read_bytes() == b"original"
             note = b"continued"
         else:
@@ -510,9 +542,29 @@ def test_machine_workspace_capability_continues_on_clean_replica(tmp_path, test_
         result = wait_task(client, sent.json()["id"], account["token"])
         assert result["status"] == "completed", result
         workspace = urlsplit(result["workspace_url"]).path
+        landing = client.get(workspace)
+        assert landing.status_code == 200, landing.text
+        sid = client.get(workspace + "/v1/temporary").json()["session_id"]
+        route = f"{workspace}/v1/sessions/{sid}/workspace"
+        started = client.post(f"{workspace}/v1/sessions/{sid}/runs", json={"input": "hold"})
+        assert started.status_code == 202, started.text
+        try:
+            assert draft_written.wait(10)
+            with TestClient(second, base_url="http://127.0.0.1") as peer:
+                assert peer.get(workspace).status_code == 200
+                assert peer.get(workspace + "/v1/temporary").status_code == 200
+                _assert_inflight_workspace_reads(client, peer, route)
+                release_draft.set()
+                events = client.get(workspace + "/v1/runs/" + started.json()["id"] + "/events")
+                assert "run.completed" in events.text, events.text
+                _assert_published_workspace_reads(client, peer, route)
+        finally:
+            release_draft.set()
     rmtree(tmp_path / "data-a")
+    monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills-c"))
+    replacement = create_app(settings, data_root=tmp_path / "data-c", workspace_root=tmp_path / "out-c")
 
-    with TestClient(second, base_url="http://127.0.0.1") as client:
+    with TestClient(replacement, base_url="http://127.0.0.1") as client:
         landing = client.get(workspace)
         assert landing.status_code == 200, landing.text
         bootstrap = client.get(workspace + "/v1/temporary")

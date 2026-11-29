@@ -65,6 +65,12 @@ test data is no longer needed. Never apply a staging lifecycle to `sessions/`.
   successful run. Upload an immutable, SHA-256 checked bundle first; advance the
   authoritative PostgreSQL pointer only if the revision still matches and the
   owner lease is live. Stale owners cannot replace the pointer.
+- The web workspace tree, previews (including HTML relative resources), and
+  downloads read committed checkpoints, not a replica's execution directory.
+  New run files appear after the run publishes its checkpoint. Separate
+  requests can see a newer committed checkpoint; unfinished scratch is never
+  exposed. Test the same tree and HTML resources against both replicas while
+  a run is paused before publication, then again after it completes.
 - Keep staged machine inputs available to a different scheduler. Preserve
   attachment IDs and workspace file IDs across instances. Authorized A2A/MCP
   result paths must resolve committed bytes on either replica. Configure a
