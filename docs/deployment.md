@@ -253,6 +253,46 @@ Run 状态、取消请求和 SSE 事件在数据库共享，客户端可通过�
 3. 将对应 marker 内容配置为 `UMEKO_REPLICA_DATA_VOLUME_ID` 或 `UMEKO_REPLICA_SKILLS_VOLUME_ID`，各副本使用同一配置。启动一个副本验证通过后，再启动其余副本。运行时在 PostgreSQL 更新对应登记，不会从空目录自动生成 marker，也不会覆盖路径或在仍有存活租约时轮换。异常退出后，须等旧租约过期并确认旧进程已退出。
 4. 验证服务可读已有会话和技能后，可以保留这两个设置作为额外校验，或者移除它们以恢复仅校验数据库登记的默认行为。不要通过复制 marker 到一个空目录来冒充数据恢复。
 
+
+#### 启动诊断与嵌入式热重试
+
+标准入口 `python -m umeko.server` 将 `UMEKO_STARTUP` 结构化事件写入进程日志，包括应用构造前的阶段。即使应用还未开始监听，也可以从容器日志（重建前的集中日志或保留的上一个容器日志）导出：
+
+```sh
+python -m umeko.startup_diagnostics < container.log > umeko-startup.json
+```
+
+导出只保留最近 512 条受控字段，不复制原始报错、连接字符串、卷标内容、任意 SQL 或文件内容。构建时可用 `UMEKO_BUILD_REVISION` 注入十六进制 Git 提交号。同一个日志中按 `instance_id` 区分实例；PostgreSQL 观测记录当前连接能否解析 `replica_volumes`。若需跨副本对比库名、schema 和搜索路径，可给同一批副本配置同一随机秘密 `UMEKO_STARTUP_DIAGNOSTIC_KEY`（至少 32 字符），仅输出带密钥的摘要；不同密钥产生的摘要不可比较。同库名摘要不能证明数据库集群相同。不要把该密钥或原始容器日志随导出一起分享。
+
+对于 **A2A/UmEkO 嵌入现有 ASGI 服务** 的情况，宿主可显式采用 `ManagedRuntime`。它在宿主事件循环内启动子应用，并在启动完成前或失败时向挂载路径返回 503；宿主自身的健康检查和其他路由不受影响。宿主须使用工厂创建全新子应用，不应捕获已构造好的子应用。以下示意假定 `build_umeko_app` 返回全新的 `create_app(...)`，`require_ops_admin` 是宿主现有的运维管理员鉴权依赖（Cookie 鉴权还须做 CSRF 防护）：
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from umeko.server.managed_runtime import ManagedRuntime
+
+runtime = ManagedRuntime(build_umeko_app)
+
+@asynccontextmanager
+async def lifespan(_host):
+    async with runtime.lifespan():
+        yield
+
+host = FastAPI(lifespan=lifespan)
+host.mount("/engine", runtime)  # 用部署已有的业务挂载路径
+host.include_router(runtime.operations_router(authorize=require_ops_admin),
+                    prefix="/internal/umeko")
+```
+
+在反向代理上只允许从内网运维入口访问 `/internal/umeko`，不要将其暴露在公开 ALB；独立端口也须转发到宿主的事件循环，不能在另外一个 Uvicorn 线程直接控制子应用。若宿主有多级前缀，请保留正确的 ASGI `root_path` 和对外机器协议路径。嵌入应用应开启 `umeko.startup_diagnostics` 的 INFO 日志以保留成功阶段。
+
+1. **直连故障实例**，从 `GET /internal/umeko/startup` 下载 JSON，查看首个失败阶段。如多实例分别导出，保留时间和实例 ID。
+2. 修正配置、数据库或挂载。对同一实例调用 `POST /internal/umeko/startup/retry`，请求体为 `{"instance_id":"从导出取得的 ID"}`。202 只表示该实例正在尝试；后续读诊断结果，等 `ready` 并实际调用协议入口后才恢复流量。
+3. 重试会全新构造子应用，重新验证共享卷、取得租约并启动任务服务及协议；不允许轮换已有卷标识，不重试健康实例，也不重新投递已中断任务。并行请求不会启动第二个子应用。若回收失败显示 `restart_required`，摘流量并重建这个实例，不强行重试。宿主应记录管理员操作审计。
+
+该控制接口不是标准双端口启动方式的默认路由。普通独立容器仍优先使用编排平台的摘流量和实例重建；诊断功能不依赖此接口。此流程不替代上面的受控换卷步骤。
+
 ### CLI 与网页对齐
 
 首次安装可先从管理面创建并激活模型，也可复制 `providers.example.json` 为 `providers.local`，填写后导入：

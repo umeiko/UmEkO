@@ -4,12 +4,13 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from ..startup_diagnostics import StartupCleanupFailed, current_journal, startup_phase
 from .. import __version__
 from ..config import Settings, normalize_base_path
 from ..host.profile import CLOUD_PROFILE, Profile
@@ -106,18 +107,35 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app):
         try:
-            service.task_service.start()
-            service.resource_monitor.start()
-            async with mcp_server.session_manager.run():
+            with startup_phase("scheduler"):
+                await asyncio.to_thread(service.task_service.start)
+            with startup_phase("monitor"):
+                service.resource_monitor.start()
+            async with AsyncExitStack() as protocols:
+                with startup_phase("protocols"):
+                    await protocols.enter_async_context(mcp_server.session_manager.run())
+                journal = current_journal()
+                if journal is not None:
+                    journal.record("lifespan", "ready")
                 yield
         finally:
-            service.resource_monitor.stop()
-            try:
-                await asyncio.to_thread(service.task_service.stop)
-                await asyncio.to_thread(service.run_manager.shutdown)
-            finally:
-                if service.replicas:
-                    await asyncio.to_thread(service.replicas.stop)
+            with startup_phase("cleanup"):
+                try:
+                    try:
+                        service.resource_monitor.stop()
+                    finally:
+                        try:
+                            await asyncio.to_thread(service.task_service.stop)
+                        finally:
+                            await asyncio.to_thread(service.run_manager.shutdown)
+                except Exception as exc:
+                    raise StartupCleanupFailed("Runtime cleanup failed") from exc
+                finally:
+                    try:
+                        if service.replicas:
+                            await asyncio.to_thread(service.replicas.stop)
+                    except Exception as exc:
+                        raise StartupCleanupFailed("Replica cleanup failed") from exc
 
     app = FastAPI(
         lifespan=lifespan,
@@ -129,7 +147,8 @@ def create_app(
             "附件与产物保存在用户与 Session 隔离的服务端目录。"
         ),
     )
-    store = Store.from_settings(settings, data_root)
+    with startup_phase("database"):
+        store = Store.from_settings(settings, data_root)
     service = AgentService(
         settings, data_root, workspace_root=workspace_root, store=store,
         profile=profile, command_runner=command_runner,

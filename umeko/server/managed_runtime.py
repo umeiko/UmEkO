@@ -1,0 +1,127 @@
+"""Opt-in lifecycle boundary for embedding UmEkO in a long-lived ASGI host."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from ..startup_diagnostics import StartupCleanupFailed, StartupJournal, startup_phase
+
+
+class ManagedRuntime:
+    """One runtime per host event loop; each failed attempt uses a new app."""
+
+    def __init__(self, create_app):
+        self._factory = create_app
+        self._journal = StartupJournal()
+        self._state = "idle"
+        self._attempt = None
+        self._app = None
+        self._loop = None
+        self._stop = None
+
+    def diagnostics(self):
+        return {**self._journal.snapshot(), "state": self._state}
+
+    def _start(self, *, retry=False):
+        self._state = "starting"
+        self._attempt = asyncio.create_task(self._run(retry), name="umeko-runtime")
+
+    @asynccontextmanager
+    async def lifespan(self):
+        if self._loop is not None or self._state != "idle":
+            raise RuntimeError("Create a new ManagedRuntime for each host lifespan")
+        self._loop = asyncio.get_running_loop()
+        self._stop = asyncio.Event()
+        self._start()
+        try:
+            yield
+        finally:
+            self._state = "stopping"
+            self._app = None
+            self._stop.set()
+            try:
+                await self._attempt
+            finally:
+                self._state = "stopped"
+                self._journal.record("managed", "stopped")
+
+    def retry(self, instance_id):
+        """Schedule one local retry. Call only from the owning ASGI event loop."""
+        if instance_id != self._journal.instance_id:
+            raise HTTPException(409, "Wrong instance; target the failed instance directly")
+        if asyncio.get_running_loop() is not self._loop:
+            raise HTTPException(503, "Runtime must be controlled from its host event loop")
+        if self._state == "starting":
+            return "starting"
+        if self._state != "failed":
+            raise HTTPException(409, "Only a failed startup can be retried")
+        self._start(retry=True)
+        return "starting"
+
+    async def _run(self, retry):
+        entered = False
+        with self._journal.activate(retry=retry):
+            try:
+                with startup_phase("construct"):
+                    app = await asyncio.to_thread(self._factory)
+                # Enter AND exit in this task: MCP's AnyIO task group is task-affine.
+                with startup_phase("managed"):
+                    async with app.router.lifespan_context(app) as state:
+                        entered = True
+                        if not self._stop.is_set():
+                            self._app = app, state
+                            self._state = "ready"
+                            self._journal.record("managed", "ready")
+                        await self._stop.wait()
+            except Exception as exc:
+                # A failed teardown may have left workers running. Never start a
+                # second graph in that process; recycle the instance instead.
+                self._app = None
+                if not self._stop.is_set():
+                    self._state = ("restart_required" if entered or isinstance(exc, StartupCleanupFailed)
+                                   else "failed")
+
+    async def __call__(self, scope, receive, send):
+        active = self._app
+        if active is None:
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1013})
+            else:
+                response = JSONResponse({"detail": "UmEkO runtime is unavailable"}, status_code=503)
+                await response(scope, receive, send)
+            return
+        app, state = active
+        if state:
+            scope = {**scope, "state": {**scope.get("state", {}), **state}}
+        await app(scope, receive, send)
+
+    def operations_router(self, *, authorize):
+        """Mount only on a private host, with its mandatory admin dependency.
+
+        The dependency must reject unauthorized requests and enforce the host's
+        write-request policy (including CSRF protection for cookie auth).
+        """
+        if not callable(authorize):
+            raise TypeError("An administrator authorization dependency is required")
+        router = APIRouter(dependencies=[Depends(authorize)], include_in_schema=False)
+
+        @router.get("/startup")
+        async def startup_diagnostics():
+            return JSONResponse(self.diagnostics(), headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="umeko-startup.json"',
+            })
+
+        @router.post("/startup/retry", status_code=202)
+        async def retry_startup(payload: RetryTarget):
+            return {"state": self.retry(payload.instance_id)}
+
+        return router
+
+
+class RetryTarget(BaseModel):
+    instance_id: str = Field(pattern=r"^[a-f0-9]{32}$")

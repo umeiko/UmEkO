@@ -17,6 +17,7 @@ from umeko.host.replicas import ReplicaLeaseLost
 from umeko.host.storage import Store
 from umeko.llm import LLMClient
 from umeko.server.app import create_app
+from umeko.startup_diagnostics import StartupJournal
 
 
 def eventually(read, predicate):
@@ -207,6 +208,9 @@ def test_volume_rotation_requires_pinned_marker_and_no_live_owner(tmp_path, test
     assert registered() == original_id
 
     marker.write_text(replacement_id, encoding="ascii")
+    with StartupJournal().activate(retry=True), pytest.raises(RuntimeError, match="挂载同一持久化卷"):
+        make(rotary)
+    assert registered() == original_id
     rotated = make(rotary)
     rotated.replicas.start()
     try:
@@ -296,3 +300,70 @@ def test_shared_volume_restore_can_publish_the_same_builtin_twice(tmp_path, monk
                              ASSETS / "doc-image-qc/SKILL.md") for _ in range(2)]
     assert sorted(task.result() for task in tasks) == [False, True]
     assert (library / "doc-image-qc/scripts/render_report.py").is_file()
+
+
+def test_hot_retry_volume_mismatch_never_disturbs_live_replica(cluster, monkeypatch, tmp_path):
+    from umeko.server.managed_runtime import ManagedRuntime
+    from test_managed_runtime import host_for
+
+    a, _, entered, finish, _ = cluster
+    first = a.state.agent_service
+    monkeypatch.setenv("UMEKO_STARTUP_DIAGNOSTIC_KEY", "test-only-synthetic-key-32-characters")
+    attempts = 0
+    wrong = first.data_root.parent / "wrong-mount"
+
+    def factory():
+        nonlocal attempts
+        attempts += 1
+        app = create_app(replace(first.settings, base_path="/engine"),
+                         data_root=wrong if attempts <= 2 else first.data_root,
+                         workspace_root=tmp_path / "managed-out")
+        if attempts == 3:
+            tasks = app.state.task_service
+            original_start = tasks.start
+
+            def fail_after_lease():
+                original_start()
+                raise RuntimeError("synthetic error after acquiring lease")
+
+            tasks.start = fail_after_lease
+        return app
+
+    managed = ManagedRuntime(factory)
+    ops = "/private/ops/startup"
+    owner_id = first.replicas.id
+    user = first.store.create_user("retry-fixture", "fixture-password")
+    principal = {"user_id": user["id"], "scopes": sorted(SCOPES)}
+    with TestClient(a):
+        task = first.task_service.submit(principal, {"prompt": "hold"})
+        assert entered.wait(15)
+        try:
+            with TestClient(host_for(managed), headers={"Authorization": "Bearer synthetic-ops"}) as client:
+                def read():
+                    return client.get(ops).json()
+
+                initial = eventually(read, lambda row: row["state"] == "failed")
+                target = {"instance_id": initial["instance_id"]}
+                assert any(e.get("code") == "path_mismatch" and e["stage"] == "data_volume"
+                           for e in initial["events"])
+                assert any(e.get("replica_volumes_exists") and "schema_alias" in e
+                           for e in initial["events"])
+                assert client.post(ops + "/retry", json=target).status_code == 202
+                eventually(read, lambda row: row["state"] == "failed")
+                assert not wrong.joinpath(".umeko-replica-volume-data").exists()
+                assert first.task_service.get(principal, task["id"])["status"] == "running"
+                assert client.post(ops + "/retry", json=target).status_code == 202
+                report = eventually(read, lambda row: row["state"] == "failed")
+                assert any(e["stage"] == "scheduler" and e["outcome"] == "failed" for e in report["events"])
+                with first.store.connect() as db:
+                    assert [row[0] for row in db.execute("SELECT id FROM replica_owners")] == [owner_id]
+                assert client.post(ops + "/retry", json=target).status_code == 202
+                eventually(read, lambda row: row["state"] == "ready")
+                assert client.get("/engine/health").status_code == 200
+                assert first.replicas.id == owner_id and first.replicas.ready()
+                assert first.task_service.get(principal, task["id"])["status"] == "running"
+                finish.set()
+                eventually(lambda: first.task_service.get(principal, task["id"]),
+                           lambda row: row["status"] == "completed")
+        finally:
+            finish.set()
