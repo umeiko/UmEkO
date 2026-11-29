@@ -129,6 +129,13 @@ class Snapshot:
     entries: Mapping[str, Entry]
 
 
+@dataclass(frozen=True)
+class WorkspaceLease:
+    workspace_id: str
+    owner: str
+    epoch: int
+
+
 class DatabaseWorkspace:
     """SQL stores the authoritative manifest; payloads may be stored in OBS."""
 
@@ -148,6 +155,9 @@ class DatabaseWorkspace:
             db.execute(f"""CREATE TABLE IF NOT EXISTS experimental_workspace_objects (
                 workspace_id TEXT NOT NULL, digest TEXT NOT NULL, body {binary} NOT NULL,
                 PRIMARY KEY (workspace_id, digest))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS experimental_workspace_leases (
+                workspace_id TEXT PRIMARY KEY REFERENCES experimental_workspaces(workspace_id),
+                epoch BIGINT NOT NULL, owner TEXT, expires_at BIGINT NOT NULL)""")
             db.execute("""INSERT INTO experimental_workspaces VALUES (?,0,?,?)
                          ON CONFLICT(workspace_id) DO NOTHING""",
                        (workspace_id, self.storage_id, json.dumps(dict.fromkeys(ROOTS))))
@@ -163,6 +173,58 @@ class DatabaseWorkspace:
     def _key(self, digest):
         return f"{self.workspace_id}/{digest}"
 
+    @staticmethod
+    def _clock(db):
+        return ("CAST(EXTRACT(EPOCH FROM clock_timestamp()) AS BIGINT)" if db.postgres
+                else "CAST(strftime('%s','now') AS INTEGER)")
+
+    @staticmethod
+    def _ttl(seconds):
+        if type(seconds) is not int or not 1 <= seconds <= 3600:
+            raise ValueError("workspace lease timeout must be 1–3600 seconds")
+        return seconds
+
+    def acquire(self, owner: str, seconds: int = 30) -> WorkspaceLease:
+        """Reserve a workspace for one worker; reacquisition always advances the epoch."""
+        if not isinstance(owner, str) or not _TOKEN.fullmatch(owner):
+            raise ValueError("owner must be a server-assigned UUID hex")
+        seconds = self._ttl(seconds)
+        with self.database.connect() as db:
+            db.begin_write()
+            self._row(db)
+            db.execute("INSERT INTO experimental_workspace_leases VALUES (?,0,NULL,0) "
+                       "ON CONFLICT(workspace_id) DO NOTHING", (self.workspace_id,))
+            clock = self._clock(db)
+            row = db.execute(
+                f"UPDATE experimental_workspace_leases SET owner=?,epoch=epoch+1,expires_at={clock}+? "
+                f"WHERE workspace_id=? AND expires_at<={clock} RETURNING epoch",
+                (owner, seconds, self.workspace_id)).fetchone()
+            if row is None:
+                raise WorkspaceConflict("工作区还有存活的执行实例")
+        return WorkspaceLease(self.workspace_id, owner, row["epoch"])
+
+    def renew(self, lease: WorkspaceLease, seconds: int = 30):
+        if lease.workspace_id != self.workspace_id:
+            raise ValueError("执行租约不属于当前工作区")
+        seconds = self._ttl(seconds)
+        with self.database.connect() as db:
+            db.begin_write()
+            clock = self._clock(db)
+            changed = db.execute(
+                f"UPDATE experimental_workspace_leases SET expires_at={clock}+? "
+                f"WHERE workspace_id=? AND owner=? AND epoch=? AND expires_at>{clock}",
+                (seconds, self.workspace_id, lease.owner, lease.epoch))
+            if changed.rowcount != 1:
+                raise WorkspaceConflict("执行租约已失效，不能续期")
+
+    def release(self, lease: WorkspaceLease):
+        if lease.workspace_id != self.workspace_id:
+            raise ValueError("执行租约不属于当前工作区")
+        with self.database.connect() as db:
+            db.begin_write()
+            db.execute("UPDATE experimental_workspace_leases SET owner=NULL,expires_at=0 "
+                       "WHERE workspace_id=? AND owner=? AND epoch=?",
+                       (self.workspace_id, lease.owner, lease.epoch))
     def snapshot(self):
         with self.database.connect() as db:
             row = self._row(db)
@@ -200,8 +262,8 @@ class DatabaseWorkspace:
         _validate(entries)
         return Snapshot(self.workspace_id, revision, MappingProxyType(entries))
 
-    def commit(self, base: Snapshot, entries: Mapping[str, Entry]) -> int:
-        if base.workspace_id != self.workspace_id:
+    def commit(self, base: Snapshot, entries: Mapping[str, Entry], *, lease: WorkspaceLease | None = None) -> int:
+        if base.workspace_id != self.workspace_id or (lease is not None and lease.workspace_id != self.workspace_id):
             raise ValueError("快照不属于当前工作区")
         _validate(entries)
         if entries == base.entries:
@@ -222,6 +284,19 @@ class DatabaseWorkspace:
             for digest, body in uploads.items():
                 self.blobs.put(self._key(digest), body)
         with self.database.connect() as db:
+            # Serialize publication with lease acquisition/release. Otherwise an
+            # UPDATE of the manifest could race a separate lease-row transaction.
+            db.begin_write()
+            if lease is None:
+                allowed = db.execute("SELECT 1 FROM experimental_workspace_leases WHERE workspace_id=?",
+                                     (self.workspace_id,)).fetchone() is None
+            else:
+                allowed = db.execute(
+                    "SELECT 1 FROM experimental_workspace_leases WHERE workspace_id=? AND owner=? "
+                    f"AND epoch=? AND expires_at>{self._clock(db)}",
+                    (self.workspace_id, lease.owner, lease.epoch)).fetchone() is not None
+            if not allowed:
+                raise WorkspaceConflict("执行租约已失效或工作区需要租约，不能提交")
             changed = db.execute(
                 "UPDATE experimental_workspaces SET revision=revision+1, manifest=? "
                 "WHERE workspace_id=? AND revision=? AND storage_id=?",
@@ -235,7 +310,7 @@ class DatabaseWorkspace:
                                (self.workspace_id, digest, body))
         return base.revision + 1
 
-    def put_file(self, name: str, body: bytes):
+    def put_file(self, name: str, body: bytes, *, lease=None):
         check_path(name, root_ok=False)
         base = self.snapshot()
         entries = dict(base.entries)
@@ -246,7 +321,7 @@ class DatabaseWorkspace:
         for i in range(1, len(levels) + 1):
             entries.setdefault("/".join(levels[:i]), None)
         entries[name] = body
-        return self.commit(base, entries)
+        return self.commit(base, entries, lease=lease)
 
     def read_file(self, name: str) -> bytes:
         check_path(name, root_ok=False)

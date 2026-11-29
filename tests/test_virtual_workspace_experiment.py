@@ -286,3 +286,31 @@ def test_approved_pack_import_and_resources_use_private_runtime_copy(tmp_path, m
     blocked = run_skill_script("fixture-pack", "entry.py", args="{}", workdir=root / "generate",
                                session_root=root, directory=dispatched, trust=trust)
     assert "SCRIPT_TRUST_REJECTED" in blocked
+
+
+
+def test_old_instance_cannot_publish_after_lease_handoff(tmp_path, test_database_url):
+    db = Store(tmp_path / "lease.sqlite3", database_url=test_database_url)
+    owner_a, owner_b = uuid4().hex, uuid4().hex
+    first = DatabaseWorkspace(db, uuid4().hex)
+    second = DatabaseWorkspace(db, first.workspace_id)
+    lease_a = first.acquire(owner_a)
+    first.put_file("generate/owned.txt", b"A", lease=lease_a)
+    with pytest.raises(WorkspaceConflict):
+        second.acquire(owner_b)
+    old = first.snapshot()
+    with db.connect() as connection:
+        connection.execute("UPDATE experimental_workspace_leases SET expires_at=0 WHERE workspace_id=?",
+                           (first.workspace_id,))
+    lease_b = second.acquire(owner_b)
+    assert lease_b.epoch == lease_a.epoch + 1
+    with pytest.raises(WorkspaceConflict):
+        first.renew(lease_a)
+    first.release(lease_a)  # Stale release must not clear B's lease.
+    with pytest.raises(WorkspaceConflict):
+        first.commit(old, {**old.entries, "generate/stale.txt": b"stale"}, lease=lease_a)
+    with pytest.raises(WorkspaceConflict):
+        first.put_file("generate/unauthorized.txt", b"none")
+    second.put_file("generate/owned.txt", b"B", lease=lease_b)
+    assert first.read_file("generate/owned.txt") == b"B"
+    assert "generate/stale.txt" not in first.snapshot().entries
