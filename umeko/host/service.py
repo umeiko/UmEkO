@@ -33,10 +33,11 @@ from ..session import Session
 from ..tree import TreeNode, TreeBudget, build_tree, compile_filter
 from .profile import CLOUD_PROFILE, Profile
 from ..skillpacks import parse_skill_pack_text, skill_packs_dir
-from ..skill_layout import copy_package, entry_path, entries, file_metadata, migrate_library
+from ..skill_layout import checked, copy_package, entry_path, entries, file_metadata, migrate_library, slug
 from ..skill_security import ScriptTrust, guard_skill_write, protected_name
 from ..images import IMAGE_EXTS, detect_image_format, validate_image
 from .skill_approvals import SkillApprovals, skill_maintenance
+from .skill_scripts import SkillScripts
 from .storage import Store
 from .results import MACHINE_RESULTS_PROMPT, SUBMISSION_REMINDER, ResultSubmission
 from .replicas import ReplicaLeaseLost, ReplicaRunManager, ReplicaRuntime
@@ -142,6 +143,7 @@ class AgentService:
         self._lock = threading.Lock()
         self.run_manager = ReplicaRunManager(self.replicas) if self.replicas else RunManager(max_workers=4)
         self.skill_approvals = SkillApprovals(self)
+        self.skill_scripts = SkillScripts(self)
 
     @property
     def runs(self) -> dict[str, Run]:
@@ -416,6 +418,17 @@ class AgentService:
         """服务器技能库目录（与 run_skill_script / 管理面同源）。"""
         return self._replica_skill_root if self.replicas else skill_packs_dir()
 
+    @skill_maintenance
+    def dispatch_skill(self, target, trust, name, content):
+        pack = slug(name)
+        if (entry_path(target, pack, create=True).exists()
+                and checked(target, "." + pack + ".dispatched").exists()
+                and checked(trust.records, pack + ".json").exists()):
+            return
+        with self.skill_scripts.library_snapshot(pack) as source:
+            copy_package(source, target, pack, content)
+            trust.issue(pack, source, approved_files=self.skill_approvals.approved_files(pack))
+
     def session_guard(self, session_id):
         return self.replicas.lock("session", session_id) if self.replicas and session_id else nullcontext()
 
@@ -448,9 +461,7 @@ class AgentService:
         # 文件系统 skills/ 目录不再自动播种——是否下发由管理员决定；停用项不下发。
         dispatched = agent_snapshot["dispatched_skills"] if agent_snapshot else self.store.default_skills(enabled_only=True)
         for item in dispatched:
-            copy_package(self._skills_library_dir(), target, item["name"], item["content"])
-            script_trust.issue(item["name"], self._skills_library_dir(),
-                               approved_files=self.skill_approvals.approved_files(item["name"]))
+            self.dispatch_skill(target, script_trust, item["name"], item["content"])
             if parse_skill_pack_text(item["content"]) is not None:
                 builtin_resources["skills"].add(item["name"])
             # Dispatch complete, independent packages; subsequent reads/execution

@@ -1002,12 +1002,10 @@ def create_app(
                 raise HTTPException(404, f"Skill 不存在：{skill_name}")
             from ..skillpacks import parse_skill_pack_text
 
-            from ..skill_layout import copy_package, slug
+            from ..skill_layout import slug
             skill_name = slug(skill_name)
-            with service.skill_approvals.lock:
-                copy_package(service._skills_library_dir(), session.root / "client" / "skills", skill_name, content)
-                session.session.script_trust.issue(skill_name, service._skills_library_dir(),
-                    approved_files=service.skill_approvals.approved_files(skill_name))
+            service.dispatch_skill(session.root / "client" / "skills", session.session.script_trust,
+                                   skill_name, content)
             if parse_skill_pack_text(content) is not None:
                 session.mounted_resources["skills"].add(skill_name + ".md")
                 store.set_resource_mount(session.id, "skills", skill_name + ".md", True)
