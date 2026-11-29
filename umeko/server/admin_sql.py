@@ -9,8 +9,8 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StringConstraints
 
-from ..host.database import DatabaseIntegrityError, DatabaseUnavailable
-from ..host.storage import Store
+from umeko.host.database import DatabaseIntegrityError, DatabaseUnavailable
+from umeko.host.storage import Store
 
 logger = logging.getLogger(__name__)
 MAX_ROWS = 200

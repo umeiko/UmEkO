@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from .skill_layout import checked, slug
+from umeko.skill_layout import checked, slug
 
 CODE_SUFFIXES = {".py", ".pyw", ".pyc", ".pyo", ".pyd", ".so", ".dll", ".pth"}
 
@@ -35,7 +35,7 @@ def skill_scope(path: Path, roots=()) -> Path | None:
         if parent.name.casefold() == "skills" and parent.parent.name.casefold() == "client":
             return parent
     # Also protect the administrator's library from ordinary file tools in CLI use.
-    from .skillpacks import skill_packs_dir
+    from umeko.skillpacks import skill_packs_dir
     root = skill_packs_dir().absolute()
     return root if path == root or path.is_relative_to(root) else None
 
@@ -62,7 +62,7 @@ def guard_skill_write(path: Path, *, source: Path | None = None, roots=()) -> No
 
 
 def _regular(path: Path) -> bytes:
-    from .file_operations import is_link
+    from umeko.file_operations import is_link
     if not path.is_file() or is_link(path) or path.stat().st_nlink != 1:
         raise SkillSecurityError("脚本信任校验拒绝链接、缺失文件或非普通文件")
     return path.read_bytes()
@@ -76,7 +76,7 @@ def _digests(data: bytes) -> dict:
 
 
 def _files(package: Path):
-    from .file_operations import is_link
+    from umeko.file_operations import is_link
     if is_link(package):
         raise SkillSecurityError("技能目录不能是链接")
     for path in sorted(package.rglob("*")):

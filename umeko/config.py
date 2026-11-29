@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from dotenv import dotenv_values, load_dotenv
 
-from . import runtime
+from umeko import runtime
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ def _load_download_hosts(setting_name: str) -> tuple[str, ...]:
     try:
         return tuple(dict.fromkeys(normalize_download_host(host) for host in
                                    os.getenv(setting_name, "").split(",") if host.strip()))
-    except (ValueError, UnicodeError) as exc:
+    except ValueError as exc:
         raise RuntimeError(f"{setting_name}：{exc}") from exc
 
 
@@ -233,8 +233,8 @@ def load_settings(env_path: str | Path | None = None, data_root: str | Path | No
         machine_idle_seconds=max(60, int(os.getenv("UMEKO_MACHINE_IDLE_SECONDS", "900"))),
         task_timeout_seconds=max(1, int(os.getenv("UMEKO_TASK_TIMEOUT_SECONDS", "3600"))),
     )
-    from .host.configuration import LEGACY_MODEL_KEYS, migrate_legacy_models, resolve_provider_settings
-    from .host.storage import Store
+    from umeko.host.configuration import LEGACY_MODEL_KEYS, migrate_legacy_models, resolve_provider_settings
+    from umeko.host.storage import Store
 
     if settings.replica_mode and not settings.database_url:
         raise RuntimeError("UMEKO_REPLICA_MODE 需要 PostgreSQL")

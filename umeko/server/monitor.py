@@ -10,9 +10,9 @@ from datetime import datetime, timezone
 
 import psutil
 
-from ..host.database import DatabaseUnavailable
-from ..host.replicas import ReplicaModelQueue
-from ..llm.concurrency import model_call_queue
+from umeko.host.database import DatabaseUnavailable
+from umeko.host.replicas import ReplicaModelQueue
+from umeko.llm.concurrency import model_call_queue
 
 
 class ResourceMonitor:

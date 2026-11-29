@@ -8,16 +8,16 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from .cancellation import OperationCancelled
-from .config import Settings
-from .images import ImageInputError, image_message_parts, validate_image
-from .llm import LLMClient, message_text
-from .prompts.vision import (
+from umeko.cancellation import OperationCancelled
+from umeko.config import Settings
+from umeko.images import ImageInputError, image_message_parts, validate_image
+from umeko.llm import LLMClient, message_text
+from umeko.prompts.vision import (
     IMAGE_REASONING_DESCRIPTION, IMAGE_REASONING_PROMPT_DESCRIPTION, image_input_guidance,
 )
-from .session import Session
-from .tool_catalog import canonical_tool_name
-from .skills import Skill, build_file_tools, resolve_readable_path
+from umeko.session import Session
+from umeko.tool_catalog import canonical_tool_name
+from umeko.skills import Skill, build_file_tools, resolve_readable_path
 
 logger = logging.getLogger(__name__)
 

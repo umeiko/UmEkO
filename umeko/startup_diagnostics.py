@@ -14,7 +14,7 @@ import re
 from threading import Lock
 from uuid import uuid4
 
-from . import __version__
+from umeko import __version__
 
 PREFIX = "UMEKO_STARTUP "
 _current = ContextVar("umeko_startup_journal", default=None)
@@ -121,7 +121,7 @@ def _safe_event(data):
 
 
 def _failure_fields(exc):
-    from .host.database import DatabaseUnavailable
+    from umeko.host.database import DatabaseUnavailable
 
     if isinstance(exc, StartupFailure):
         code = exc.code
@@ -210,4 +210,3 @@ if __name__ == "__main__":
     import sys
 
     json.dump(export_events(sys.stdin), sys.stdout, indent=2)
-    print()

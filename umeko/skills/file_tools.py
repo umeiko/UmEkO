@@ -11,21 +11,21 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Iterable, Protocol
 
-from ..cancellation import CancelCheck, raise_if_cancelled
-from ..config import DownloadConfig
-from ..archives import archive_members, extract_archive, create_zip
-from ..file_operations import bounded_path, operate_files
-from ..skill_security import guard_skill_write
-from ..images import ImageInputError, validate_image
-from ..llm import LLMClient
-from ..prompts.vision import IMAGE_REASONING_DESCRIPTION, IMAGE_REASONING_PROMPT_DESCRIPTION
-from ..session import Session
-from ..tree import build_tree, render_text
-from .base import Skill
-from .script_runner import run_skill_script
-from .script_catalog import list_skill_script
-from .pack_reader import read_pack_file
-from .download import FETCH_MODES, fetch_url
+from umeko.cancellation import CancelCheck, raise_if_cancelled
+from umeko.config import DownloadConfig
+from umeko.archives import archive_members, extract_archive, create_zip
+from umeko.file_operations import bounded_path, operate_files
+from umeko.skill_security import guard_skill_write
+from umeko.images import ImageInputError, validate_image
+from umeko.llm import LLMClient
+from umeko.prompts.vision import IMAGE_REASONING_DESCRIPTION, IMAGE_REASONING_PROMPT_DESCRIPTION
+from umeko.session import Session
+from umeko.tree import build_tree, render_text
+from umeko.skills.base import Skill
+from umeko.skills.script_runner import run_skill_script
+from umeko.skills.script_catalog import list_skill_script
+from umeko.skills.pack_reader import read_pack_file
+from umeko.skills.download import FETCH_MODES, fetch_url
 
 _MAX_DOC_BYTES = 200 * 1024
 _MAX_FIND_RESULTS = 20

@@ -7,10 +7,10 @@ import logging
 from pathlib import Path
 import tempfile
 
-from ..skillpacks import parse_skill_pack_text
-from ..skillassets import skill_members
-from ..skill_layout import checked, entry_path, member_path, migrate_library, entries
-from .builtin_agents import ASSETS, IMAGE_QC_SKILL
+from umeko.skillpacks import parse_skill_pack_text
+from umeko.skillassets import skill_members
+from umeko.skill_layout import checked, entry_path, member_path, migrate_library, entries
+from umeko.host.builtin_agents import ASSETS, IMAGE_QC_SKILL
 
 
 def asset_path(root, relative):

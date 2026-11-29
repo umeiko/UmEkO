@@ -15,10 +15,10 @@ import tempfile
 import time
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
-from ..cancellation import CancelCheck, raise_if_cancelled
-from ..config import DownloadConfig, normalize_download_host
-from ..file_operations import bounded_path
-from ..skill_security import guard_skill_write
+from umeko.cancellation import CancelCheck, raise_if_cancelled
+from umeko.config import DownloadConfig, normalize_download_host
+from umeko.file_operations import bounded_path
+from umeko.skill_security import guard_skill_write
 
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 MAX_FETCH_BYTES = 1024 * 1024
@@ -323,7 +323,7 @@ def fetch_url(url: str, path: str = "", overwrite: bool = False, *, root: Path,
         return "错误：文件下载失败 [DNS_ERROR]：无法解析文件主机，请检查网址和服务器的内网 DNS 配置"
     except TimeoutError:
         return "错误：文件下载失败 [DOWNLOAD_TIMEOUT]：连接或读取超时，请检查服务器到文件主机的网络连通性"
-    except (OSError, ValueError, UnicodeError, http.client.HTTPException) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else (getattr(exc, "strerror", None) or type(exc).__name__)
         return f"错误：文件下载失败：{reason}"
     finally:

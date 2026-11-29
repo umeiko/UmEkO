@@ -12,8 +12,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import runtime
-from .skill_layout import entries
+from umeko import runtime
+from umeko.skill_layout import entries
 
 
 @dataclass(frozen=True)

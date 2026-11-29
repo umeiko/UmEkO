@@ -2,7 +2,7 @@
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 
-from .. import __version__
+from umeko import __version__
 
 # Endpoint names are stable identifiers; schema coverage tests catch undocumented additions.
 OPERATIONS = {

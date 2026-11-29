@@ -21,28 +21,28 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import quote
 
-from .. import events as ev
-from ..agent import UmekoAgent
-from ..cancellation import OperationCancelled
-from ..archives import ARCHIVE_SUFFIXES, extract_archive, write_zip
-from ..file_operations import bounded_path, operate_files
-from ..config import ModelConfig, Settings
-from ..prompts.system import DEFAULT_SYSTEM
-from ..runner import Run, RunManager, TERMINAL_STATUSES
-from ..session import Session
-from ..tree import TreeNode, TreeBudget, build_tree, compile_filter
-from .profile import CLOUD_PROFILE, Profile
-from ..skillpacks import parse_skill_pack_text, skill_packs_dir
-from ..skill_layout import checked, copy_package, entry_path, entries, file_metadata, migrate_library, slug
-from ..skill_security import ScriptTrust, guard_skill_write, protected_name
-from ..images import IMAGE_EXTS, detect_image_format, validate_image
-from .skill_approvals import SkillApprovals, skill_maintenance
-from .skill_scripts import SkillScripts
-from .storage import Store
-from .obs_checkpoints import CheckpointError, Checkpoints, SessionWorkspace
-from .results import MACHINE_RESULTS_PROMPT, SUBMISSION_REMINDER, ResultSubmission
-from .replicas import ReplicaLeaseLost, ReplicaRunManager, ReplicaRuntime
-from .configuration import deployment_defaults, model_from_row, resolve_provider_settings
+from umeko import events as ev
+from umeko.agent import UmekoAgent
+from umeko.cancellation import OperationCancelled
+from umeko.archives import ARCHIVE_SUFFIXES, extract_archive, write_zip
+from umeko.file_operations import bounded_path, operate_files
+from umeko.config import ModelConfig, Settings
+from umeko.prompts.system import DEFAULT_SYSTEM
+from umeko.runner import Run, RunManager, TERMINAL_STATUSES
+from umeko.session import Session
+from umeko.tree import TreeNode, TreeBudget, build_tree, compile_filter
+from umeko.host.profile import CLOUD_PROFILE, Profile
+from umeko.skillpacks import parse_skill_pack_text, skill_packs_dir
+from umeko.skill_layout import checked, copy_package, entry_path, entries, file_metadata, migrate_library, slug
+from umeko.skill_security import ScriptTrust, guard_skill_write, protected_name
+from umeko.images import IMAGE_EXTS, detect_image_format, validate_image
+from umeko.host.skill_approvals import SkillApprovals, skill_maintenance
+from umeko.host.skill_scripts import SkillScripts
+from umeko.host.storage import Store
+from umeko.host.obs_checkpoints import CheckpointError, Checkpoints, SessionWorkspace
+from umeko.host.results import MACHINE_RESULTS_PROMPT, SUBMISSION_REMINDER, ResultSubmission
+from umeko.host.replicas import ReplicaLeaseLost, ReplicaRunManager, ReplicaRuntime
+from umeko.host.configuration import deployment_defaults, model_from_row, resolve_provider_settings
 
 
 def _now() -> str:
@@ -1175,7 +1175,7 @@ class AgentService:
         self.remove_script_trust(session_id)
 
     def remove_script_trust(self, session_id: str) -> None:
-        from ..skill_layout import checked
+        from umeko.skill_layout import checked
         target = checked(self.data_root / "skill_trust", session_id)
         if target.is_dir():
             shutil.rmtree(target)

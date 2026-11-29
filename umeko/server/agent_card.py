@@ -4,8 +4,8 @@ from __future__ import annotations
 from a2a import types as a2a
 from google.protobuf.json_format import MessageToDict, ParseDict
 
-from ..skillpacks import parse_skill_pack_text
-from .task_api import task_results_url
+from umeko.skillpacks import parse_skill_pack_text
+from umeko.server.task_api import task_results_url
 
 EDITABLE_FIELDS = ("name", "description", "version", "documentationUrl", "iconUrl", "provider")
 

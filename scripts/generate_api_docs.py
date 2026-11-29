@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -24,6 +25,8 @@ from umeko.server.app import create_app
 from umeko.server.admin import create_admin_app
 from umeko.server.agent_routing import published_path
 from umeko.server.models import EventView
+
+logger = logging.getLogger(__name__)
 
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 BINARY = {"type": "string", "format": "binary"}
@@ -231,12 +234,13 @@ def main() -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8", newline="\n")
     if stale:
-        print("API reference is out of date: " + ", ".join(stale))
-        print("Run: python scripts/generate_api_docs.py")
+        logger.error("API reference is out of date: %s", ", ".join(stale))
+        logger.info("Run: python scripts/generate_api_docs.py")
         return 1
-    print("API documentation checked." if args.check else "API documentation generated.")
+    logger.info("API documentation checked." if args.check else "API documentation generated.")
     return 0
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())

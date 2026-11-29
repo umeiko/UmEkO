@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from .skill_layout import category, member_path
+from umeko.skill_layout import category, member_path
 
 
 def skill_members(root: Path, name: str) -> dict[str, Path]:

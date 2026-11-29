@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from ..startup_diagnostics import StartupCleanupFailed, StartupJournal, startup_phase
+from umeko.startup_diagnostics import StartupCleanupFailed, StartupJournal, startup_phase
 
 
 class ManagedRuntime:

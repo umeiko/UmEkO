@@ -25,11 +25,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from .. import __version__
-from ..host.obs_checkpoints import CheckpointError
-from ..host.tasks import TERMINAL
-from ..host.task_input import MAX_MESSAGE_PARTS, MAX_PROMPT_CHARS, TaskInputError
-from .task_api import TaskFileInput, caller_ip, public_base, task_view
+from umeko import __version__
+from umeko.host.obs_checkpoints import CheckpointError
+from umeko.host.tasks import TERMINAL
+from umeko.host.task_input import MAX_MESSAGE_PARTS, MAX_PROMPT_CHARS, TaskInputError
+from umeko.server.task_api import TaskFileInput, caller_ip, public_base, task_view
 
 def _mcp_call(fn, *args, **kwargs):
     try:

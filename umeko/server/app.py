@@ -11,28 +11,28 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from ..startup_diagnostics import StartupCleanupFailed, current_journal, startup_phase
-from .. import __version__
-from ..config import Settings, normalize_base_path
-from ..host.profile import CLOUD_PROFILE, Profile
-from ..host.obs_checkpoints import CheckpointError, ObsObjects, TaskInputs
-from ..host.service import AgentService, SessionState, SessionWorkspaceBusy
-from ..host.storage import Store
-from ..host.identities import IdentityStore, SCOPES
-from ..host.tasks import TaskService
-from ..host.agents import AgentRegistry
-from ..host.builtin_agents import install_builtin_agents
-from .monitor import ResourceMonitor
-from .body_limit import MachineBodyLimitMiddleware
-from .sse import SSEHeadersMiddleware
-from .agent_card import AgentCards
-from .agent_routing import AgentRoutingMiddleware, publish_agent_schema
-from .protocols import add_a2a_routes, build_mcp
-from .task_api import add_task_routes, public_base
-from .guide import add_guide, guide_url
-from .ui import mount_ui, render_ui, ui_directory
-from ..runner import Run as RunState
-from .models import (
+from umeko.startup_diagnostics import StartupCleanupFailed, current_journal, startup_phase
+from umeko import __version__
+from umeko.config import Settings, normalize_base_path
+from umeko.host.profile import CLOUD_PROFILE, Profile
+from umeko.host.obs_checkpoints import CheckpointError, ObsObjects, TaskInputs
+from umeko.host.service import AgentService, SessionState, SessionWorkspaceBusy
+from umeko.host.storage import Store
+from umeko.host.identities import IdentityStore, SCOPES
+from umeko.host.tasks import TaskService
+from umeko.host.agents import AgentRegistry
+from umeko.host.builtin_agents import install_builtin_agents
+from umeko.server.monitor import ResourceMonitor
+from umeko.server.body_limit import MachineBodyLimitMiddleware
+from umeko.server.sse import SSEHeadersMiddleware
+from umeko.server.agent_card import AgentCards
+from umeko.server.agent_routing import AgentRoutingMiddleware, publish_agent_schema
+from umeko.server.protocols import add_a2a_routes, build_mcp
+from umeko.server.task_api import add_task_routes, public_base
+from umeko.server.guide import add_guide, guide_url
+from umeko.server.ui import mount_ui, render_ui, ui_directory
+from umeko.runner import Run as RunState
+from umeko.server.models import (
     ArtifactView,
     AuthInput,
     ClientResourceGenerate,
@@ -463,7 +463,7 @@ def create_app(
     @app.get("/v1/sessions/{session_id}/skill-files/{pack}/{member:path}", tags=["client resources"])
     def read_session_skill_file(session_id: str, pack: str, member: str) -> dict:
         session = get_session(session_id)
-        from ..skill_layout import checked, slug
+        from umeko.skill_layout import checked, slug
         try:
             session.session.authorize_skill_pack(pack)
             path = checked(session.root / "client/skills", slug(pack) + "/" + member)
@@ -471,7 +471,7 @@ def create_app(
                 raise HTTPException(404, "技能文件不存在")
             if path.stat().st_size > 1_000_000:
                 raise HTTPException(413, "技能文件过大")
-            from ..skill_security import protected_name
+            from umeko.skill_security import protected_name
             return {"name": pack + "/" + member, "content": path.read_text(encoding="utf-8"), "readonly": protected_name(path)}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -483,11 +483,11 @@ def create_app(
         session = get_session(session_id)
         if session.lock.locked():
             raise HTTPException(409, "会话正在执行 Run，暂时不能修改技能文件")
-        from ..skill_layout import checked, slug
+        from umeko.skill_layout import checked, slug
         try:
             session.session.authorize_skill_pack(pack)
             path = checked(session.root / "client/skills", slug(pack) + "/" + member)
-            from ..skill_security import guard_skill_write
+            from umeko.skill_security import guard_skill_write
             guard_skill_write(path)
             if payload.content is None:
                 raise ValueError("content 必须提供")
@@ -1029,15 +1029,15 @@ def create_app(
                     break
             if content is None:
                 lib_dir = service._skills_library_dir()
-                from ..skill_layout import entry_path
+                from umeko.skill_layout import entry_path
                 lib_file = entry_path(lib_dir, skill_name)
                 if lib_file.is_file():
                     content = lib_file.read_text(encoding="utf-8")
             if content is None:
                 raise HTTPException(404, f"Skill 不存在：{skill_name}")
-            from ..skillpacks import parse_skill_pack_text
+            from umeko.skillpacks import parse_skill_pack_text
 
-            from ..skill_layout import slug
+            from umeko.skill_layout import slug
             skill_name = slug(skill_name)
             service.dispatch_skill(session.root / "client" / "skills", session.session.script_trust,
                                    skill_name, content)
@@ -1154,7 +1154,7 @@ def create_app(
 
     app.mount("/", mcp_app)
     app.add_middleware(AgentRoutingMiddleware, registry=service.agent_registry)
-    from .temporary import TemporaryWorkspaceMiddleware
+    from umeko.server.temporary import TemporaryWorkspaceMiddleware
     app.add_middleware(TemporaryWorkspaceMiddleware, tasks=service.task_service, base_path=base_path,
                        guide_url=guide_url(settings.public_url, base_path), ui_dir=ui_dir)
     app.add_middleware(SSEHeadersMiddleware)

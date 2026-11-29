@@ -1,11 +1,14 @@
 """端到端质检实测：造 session + 图 + 文档，发起 doc-image-qc 流水线。"""
 
 import json
+import logging
 import time
 import urllib.request
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+
+logger = logging.getLogger(__name__)
 
 BASE = "http://127.0.0.1:8000"
 TMP = Path(r"C:\Users\admin\AppData\Local\Temp")
@@ -26,7 +29,7 @@ def main():
     cookie, _ = api("/v1/auth/login", payload={"username": "demo", "password": "demo12345"}, method="POST")
     _, session = api("/v1/sessions", cookie, {}, method="POST")
     sid = session["id"]
-    print("SID:", sid)
+    logger.info("SID: %s", sid)
 
     # 造图
     img = Image.new("RGB", (400, 200), "white")
@@ -61,7 +64,7 @@ def main():
     )
     api(f"/v1/sessions/{sid}/workspace/files?filename=design-doc.md", cookie,
         data=doc.encode(), ctype="text/markdown", method="POST")
-    print("素材就绪")
+    logger.info("素材就绪")
 
     # 发起质检（引用 skill）
     prompt = (
@@ -74,7 +77,7 @@ def main():
         f"{BASE}/v1/sessions/{sid}/runs", data=payload,
         headers={"Content-Type": "application/json", "Cookie": cookie}, method="POST")
     run = json.loads(urllib.request.urlopen(req).read())
-    print("run:", run["id"], run["status"])
+    logger.info("run: %s %s", run["id"], run["status"])
 
     # 轮询 tool_events 看流水线进展
     for i in range(30):
@@ -83,27 +86,27 @@ def main():
             req = urllib.request.Request(f"{BASE}/v1/sessions/{sid}/tool-events",
                                          headers={"Cookie": cookie})
             events = json.loads(urllib.request.urlopen(req).read())
-            print(f"[{i*15}s] 事件数: {len(events)} | 最近:",
+            logger.info("[%ss] 事件数: %s | 最近: %s", i * 15, len(events),
                   [f"{e['agent']}/{e['name']}" for e in events[-3:]])
         except Exception as e:
-            print("poll error:", e)
+            logger.warning("poll error: %s", e)
         # 查活跃 run
         try:
             req = urllib.request.Request(f"{BASE}/v1/sessions/{sid}/active-run",
                                          headers={"Cookie": cookie})
             active = json.loads(urllib.request.urlopen(req).read())
             if active is None:
-                print("run 已结束")
+                logger.info("run 已结束")
                 break
         except Exception:
             pass
 
     # 消息与产物
     _, msgs = api(f"/v1/sessions/{sid}/messages", cookie)
-    print("\n== 最后一条 assistant ==")
+    logger.info("\n== 最后一条 assistant ==")
     for m in reversed(msgs):
         if m["role"] == "assistant":
-            print(m["content"][:600])
+            logger.info("%s", m["content"][:600])
             break
 
     # 产物文件
@@ -115,13 +118,14 @@ def main():
         hits = list(root.rglob(name))
         for h in hits:
             if sid in str(h):
-                print(f"\n== {name} ({h.stat().st_size}B) ==")
-                print(h.read_text(encoding="utf-8")[:500])
+                logger.info(f"\n== {name} ({h.stat().st_size}B) ==")
+                logger.info("%s", h.read_text(encoding="utf-8")[:500])
 
     # 清理
     api(f"/v1/sessions/{sid}", cookie, method="DELETE")
-    print("\n测试 session 已清理")
+    logger.info("\n测试 session 已清理")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

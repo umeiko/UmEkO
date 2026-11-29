@@ -6,7 +6,7 @@ from collections import deque
 from contextlib import contextmanager
 from typing import Callable, Iterator
 
-from ..cancellation import CancelCheck, raise_if_cancelled
+from umeko.cancellation import CancelCheck, raise_if_cancelled
 
 
 def validate_limit(value: int) -> int:

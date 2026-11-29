@@ -13,7 +13,9 @@ import logging
 import shlex
 import sys
 
-from .cancellation import OperationCancelled, run_cancellable_process
+from umeko.cancellation import OperationCancelled, run_cancellable_process
+
+logger = logging.getLogger(__name__)
 
 MAX_COMMAND_OUTPUT = 4000
 
@@ -69,18 +71,18 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         datefmt="%H:%M:%S",
     )
-    from .config import load_settings
+    from umeko.config import load_settings
 
     try:
         settings = load_settings(args.env, args.data_root)
     except RuntimeError as exc:
-        print(exc, file=sys.stderr)
+        logger.error("%s", exc)
         sys.exit(1)
 
     import uvicorn
 
-    from .host.profile import LOCAL_PROFILE
-    from .server.app import create_app
+    from umeko.host.profile import LOCAL_PROFILE
+    from umeko.server.app import create_app
 
     app = create_app(
         settings,
@@ -89,7 +91,7 @@ def main() -> None:
         profile=LOCAL_PROFILE,
         command_runner=LocalCommandRunner(cwd=args.workspace_root),
     )
-    print(f"Umeko 本地工作台：http://{args.host}:{args.port}（免登录）")
+    logger.info("Umeko 本地工作台：http://%s:%s（免登录）", args.host, args.port)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", root_path=settings.base_path)
 
 

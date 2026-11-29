@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 import shutil
+
+logger = logging.getLogger(__name__)
 
 DESTINATION = Path(__file__).resolve().parents[1] / "umeko/server/static/ui"
 
@@ -35,7 +38,7 @@ def main():
     if args.check:
         if changed:
             raise SystemExit("内置前端与成品不同 " + ", ".join(changed[:12]))
-        print("Bundled frontend matches the release.")
+        logger.info("Bundled frontend matches the release.")
         return
     destination.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source, destination, dirs_exist_ok=True)
@@ -44,8 +47,9 @@ def main():
     for directory in sorted(destination.rglob("*"), key=lambda path: len(path.parts), reverse=True):
         if directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
-    print(f"Bundled frontend installed ({len(incoming)} files).")
+    logger.info(f"Bundled frontend installed ({len(incoming)} files).")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

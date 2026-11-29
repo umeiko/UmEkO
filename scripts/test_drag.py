@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.request
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+logger = logging.getLogger(__name__)
 
 BASE = "http://127.0.0.1:8000"
 
@@ -64,20 +67,20 @@ def main():
         moved.click()
         page.wait_for_timeout(600)
         in_dir = page.locator(".tree-file", has_text="note.txt").count()
-        print(f"1. 内部拖拽 note.txt → target-dir: {'OK' if in_dir else 'FAIL'}")
+        logger.info(f"1. 内部拖拽 note.txt → target-dir: {'OK' if in_dir else 'FAIL'}")
 
         # 2. hover 高亮检查
         summary = page.locator(".tree-dir > summary", has_text="target-dir").first
         summary.hover()
         page.wait_for_timeout(300)
         bg = summary.evaluate("el => getComputedStyle(el).backgroundColor")
-        print(f"2. 目录 hover 背景: {bg}（非 transparent=有高亮）")
+        logger.info(f"2. 目录 hover 背景: {bg}（非 transparent=有高亮）")
 
         # 3. 右键子目录 → 删除按钮是否禁用
         summary.click(button="right")
         page.wait_for_timeout(500)
         disabled = page.locator("#file-context-menu button[data-file-action='delete']").is_disabled()
-        print(f"3. 子目录右键删除禁用: {disabled}（False=可删，正确）")
+        logger.info(f"3. 子目录右键删除禁用: {disabled}（False=可删，正确）")
         page.keyboard.press("Escape")
 
         # 4. 右键 workspace 根 → 删除应禁用
@@ -85,7 +88,7 @@ def main():
         root_summary.click(button="right")
         page.wait_for_timeout(500)
         disabled_root = page.locator("#file-context-menu button[data-file-action='delete']").is_disabled()
-        print(f"4. 根目录右键删除禁用: {disabled_root}（True=正确保护）")
+        logger.info(f"4. 根目录右键删除禁用: {disabled_root}（True=正确保护）")
         page.keyboard.press("Escape")
 
         # 5. 外部文件拖入（DataTransfer 模拟）
@@ -104,14 +107,15 @@ def main():
         """)
         page.wait_for_timeout(2000)
         ok = page.locator(".tree-file", has_text="dropped.txt").count()
-        print(f"5. 外部文件模拟拖入 target-dir: dispatch={dropped}, 出现在树上: {bool(ok)}")
+        logger.info(f"5. 外部文件模拟拖入 target-dir: dispatch={dropped}, 出现在树上: {bool(ok)}")
 
         if errors:
-            print("Console errors:", errors[:3])
+            logger.warning("Console errors: %s", errors[:3])
         browser.close()
 
     api(f"/v1/sessions/{sid}", cookie, method="DELETE")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

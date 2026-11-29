@@ -83,7 +83,7 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
     else:
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (OSError, ProcessLookupError):
+        except OSError:
             proc.kill()
 
 
