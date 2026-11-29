@@ -606,7 +606,8 @@ def create_app(
         tags=["workspace"],
     )
     def workspace_file_raw(session_id: str, file_path: str, request: Request):
-        # Keep the path in the URL so HTML images and stylesheets resolve relative to it.
+        """路径式文件访问：URL 自带位置信息，HTML 内的相对路径引用（图片/CSS）
+        可被浏览器正确解析。用于 HTML 报告等产物的整页渲染（新标签页打开）。"""
         return _workspace_read_response(service, session_id, file_path, request)
 
     @app.get("/v1/sessions/{session_id}/workspace/files/download", tags=["workspace"])
