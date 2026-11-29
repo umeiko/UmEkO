@@ -4,11 +4,12 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
 from ..startup_diagnostics import StartupCleanupFailed, current_journal, startup_phase
 from .. import __version__
@@ -61,6 +62,46 @@ from .models import (
 
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
 AUTH_COOKIE = "umeko_auth"
+
+
+class WorkspaceFileResponse(FileResponse):
+    """Keep a private read projection alive until streaming is finished."""
+
+    def __init__(self, path, cleanup, **kwargs):
+        super().__init__(path, **kwargs)
+        self.cleanup = cleanup
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await run_in_threadpool(self.cleanup)
+
+
+def _workspace_read_response(service, session_id, path, request, *, download=False):
+    allow_skills = not bool(getattr(request.state, "temporary_task", None))
+    headers = {"Cache-Control": "no-store"} if service.checkpoints is not None else None
+    with ExitStack() as stack:
+        try:
+            if download:
+                file_path, archive = stack.enter_context(
+                    service.workspace_download_read(session_id, path, allow_skills=allow_skills))
+                source_name = Path(path.replace("\\", "/")).name or "directory"
+                filename = f"{source_name}.zip" if archive else file_path.name
+                media_type = "application/zip" if archive else "application/octet-stream"
+            else:
+                file_path = stack.enter_context(
+                    service.workspace_preview(session_id, path, allow_skills=allow_skills))
+                filename, media_type = None, None
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except (FileNotFoundError, KeyError) as exc:
+            raise HTTPException(404, "文件、目录或会话不存在", headers=headers) from exc
+        response = WorkspaceFileResponse(
+            file_path, stack.close, filename=filename, media_type=media_type, headers=headers,
+        )
+        response.cleanup = stack.pop_all().close
+        return response
 
 
 def _avatar_media_type(content: bytes) -> str | None:
@@ -391,7 +432,11 @@ def create_app(
         response_model=list[WorkspaceNode],
         tags=["workspace"],
     )
-    def workspace_tree(session_id: str, name_filter: str = Query("", alias="filter")) -> list[WorkspaceNode]:
+    def workspace_tree(
+        session_id: str, response: Response, name_filter: str = Query("", alias="filter"),
+    ) -> list[WorkspaceNode]:
+        if service.checkpoints is not None:
+            response.headers["Cache-Control"] = "no-store"
         try:
             nodes = [
                 WorkspaceNode(**node)
@@ -399,6 +444,8 @@ def create_app(
             ]
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        except KeyError as exc:
+            raise HTTPException(404, "Session 不存在或已过期") from exc
         return nodes
 
     @app.get(
@@ -552,50 +599,19 @@ def create_app(
 
     @app.get("/v1/sessions/{session_id}/workspace/files/content", tags=["workspace"])
     def workspace_file(session_id: str, request: Request, path: str = Query(min_length=1)):
-        try:
-            file_path = service.workspace_file(session_id, path, allow_skills=not bool(getattr(request.state, "temporary_task", None)))
-        except ValueError as exc:
-            raise HTTPException(403, str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(404, f"文件不存在：{path}") from exc
-        return FileResponse(file_path, media_type=None)
+        return _workspace_read_response(service, session_id, path, request)
 
     @app.get(
         "/v1/sessions/{session_id}/workspace/files/raw/{file_path:path}",
         tags=["workspace"],
     )
     def workspace_file_raw(session_id: str, file_path: str, request: Request):
-        """路径式文件访问：URL 自带位置信息，HTML 内的相对路径引用（图片/CSS）
-        可被浏览器正确解析。用于 HTML 报告等产物的整页渲染（新标签页打开）。"""
-        try:
-            resolved = service.workspace_file(session_id, file_path, allow_skills=not bool(getattr(request.state, "temporary_task", None)))
-        except ValueError as exc:
-            raise HTTPException(403, str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(404, f"文件不存在：{file_path}") from exc
-        return FileResponse(resolved, media_type=None)
+        # Keep the path in the URL so HTML images and stylesheets resolve relative to it.
+        return _workspace_read_response(service, session_id, file_path, request)
 
     @app.get("/v1/sessions/{session_id}/workspace/files/download", tags=["workspace"])
     def download_workspace_file(session_id: str, request: Request, path: str = Query(min_length=1)):
-        try:
-            download_path, temporary = service.workspace_download(session_id, path, allow_skills=not bool(getattr(request.state, "temporary_task", None)))
-        except ValueError as exc:
-            raise HTTPException(403, str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(404, f"文件或目录不存在：{path}") from exc
-        if temporary:
-            source_name = Path(path.replace("\\", "/")).name or "directory"
-            return FileResponse(
-                download_path,
-                filename=f"{source_name}.zip",
-                media_type="application/zip",
-                background=BackgroundTask(download_path.unlink, missing_ok=True),
-            )
-        return FileResponse(
-            download_path,
-            filename=download_path.name,
-            media_type="application/octet-stream",
-        )
+        return _workspace_read_response(service, session_id, path, request, download=True)
 
     @app.post(
         "/v1/sessions/{session_id}/workspace/entries",

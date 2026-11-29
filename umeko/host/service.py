@@ -14,7 +14,7 @@ import shutil
 import tempfile
 import threading
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import wraps
@@ -138,6 +138,7 @@ class AgentService:
         self.replicas = None
         self.checkpoints = self.session_workspace_storage = None
         self._workspace_revisions = {}
+        self._workspace_read_slots = threading.BoundedSemaphore(4)
         if object_store is not None and not settings.replica_mode:
             raise ValueError("OBS workspaces require PostgreSQL replica mode")
         if settings.replica_mode:
@@ -172,48 +173,89 @@ class AgentService:
 
     def _workspace_roots(self, session_id: str, *, allow_skills: bool = False) -> tuple[Path, ...]:
         session = self.get_session(session_id)
-        roots = tuple(session.root / name for name in self.WORKSPACE_ROOTS)
-        if allow_skills:
-            directory = session.root / "client/skills"
-            roots += tuple(directory / name for name in entries(directory)
-                           if session.session.allowed_skill_packs is None
-                           or name in session.session.allowed_skill_packs)
-        return roots
+        return self._workspace_roots_at(session.root, allow_skills, session.session.allowed_skill_packs)
+
+    def _workspace_roots_at(self, root, allow_skills, allowed_skill_packs):
+        roots = tuple(root / name for name in self.WORKSPACE_ROOTS)
+        if not allow_skills:
+            return roots
+        directory = root / "client/skills"
+        return roots + tuple(directory / name for name in entries(directory)
+                             if allowed_skill_packs is None or name in allowed_skill_packs)
 
     def _workspace_path(
         self, session_id: str, relative_path: str, *, must_exist: bool = True,
         allow_root: bool = True, allow_skills: bool = False,
     ) -> Path:
         session = self.get_session(session_id)
-        if not relative_path or "\x00" in relative_path:
-            raise ValueError("文件路径不能为空")
-        candidate = bounded_path(session.root, relative_path,
-                                 self._workspace_roots(session_id, allow_skills=allow_skills),
-                                 allow_root=allow_root)
-        try:
-            relative = candidate.relative_to(session.root)
-        except ValueError as exc:
-            raise ValueError("文件路径超出当前 Session 工作区") from exc
+        roots = self._workspace_roots_at(session.root, allow_skills, session.session.allowed_skill_packs)
+        return self._workspace_path_at(session.root, roots, relative_path, must_exist, allow_root)
+
+    @staticmethod
+    def _workspace_path_at(root, roots, relative_path, must_exist=True, allow_root=True):
+        candidate = bounded_path(root, relative_path, roots, allow_root=allow_root)
+        relative = candidate.relative_to(root)
         if not allow_root and relative.parts[:2] == ("client", "skills") and relative.parts[3:] == ("SKILL.md",):
             raise ValueError("技能入口请通过技能编辑器保存，不能移动、替换或删除")
         if must_exist and not candidate.exists():
             raise FileNotFoundError(relative_path)
         return candidate
 
+    @contextmanager
+    def _workspace_read(self, session_id, allow_skills=False):
+        if self.checkpoints is None:
+            session = self.get_session(session_id)
+            yield session.root, self._workspace_roots_at(
+                session.root, allow_skills, session.session.allowed_skill_packs)
+            return
+
+        record = self.store.session_by_id(session_id)
+        if record is None:
+            raise KeyError("Session 不存在")
+        snapshot = self._task_session_snapshot(session_id, record)
+        allowed = {Path(item["name"]).stem for item in snapshot["dispatched_skills"]} if snapshot else None
+        revision = self.checkpoints.current(session_id)
+        if revision is None or not self._workspace_read_slots.acquire(blocking=False):
+            raise CheckpointError("Committed workspace unavailable")
+        try:
+            with tempfile.TemporaryDirectory(prefix="umeko-workspace-reader-") as directory:
+                root = Path(directory).resolve() / "snapshot"
+                self.checkpoints.restore(session_id, revision, root)
+                yield root, self._workspace_roots_at(root, allow_skills, allowed)
+        finally:
+            self._workspace_read_slots.release()
+
     def workspace_tree(self, session_id: str, name_filter: str = "") -> list[dict]:
-        session = self.get_session(session_id)
         pattern = name_filter or None
         compile_filter(pattern)
         budget = TreeBudget()
         nodes: list[dict] = []
-        for name in self.WORKSPACE_ROOTS:
-            directory = session.root / name
-            if not directory.is_dir():
-                continue
-            tree = build_tree(directory, budget=budget, pattern=pattern)
-            tree.path = name  # 可读根显示名（真实目录名可能不同）
-            nodes.append(self._tree_node_to_dict(tree))
+        with self._workspace_read(session_id) as (_, roots):
+            for directory in roots:
+                if directory.is_dir():
+                    tree = build_tree(directory, budget=budget, pattern=pattern)
+                    tree.path = directory.name
+                    nodes.append(self._tree_node_to_dict(tree))
         return nodes
+
+    @contextmanager
+    def workspace_preview(self, session_id, relative_path, *, allow_skills=False):
+        with self._workspace_read(session_id, allow_skills) as (root, roots):
+            path = self._workspace_path_at(root, roots, relative_path)
+            if not path.is_file():
+                raise FileNotFoundError(relative_path)
+            yield path
+
+    @contextmanager
+    def workspace_download_read(self, session_id, relative_path, *, allow_skills=False):
+        with self._workspace_read(session_id, allow_skills) as (root, roots):
+            path = self._workspace_path_at(root, roots, relative_path)
+            target, temporary = self._workspace_archive(path, relative_path)
+            try:
+                yield target, temporary
+            finally:
+                if temporary:
+                    target.unlink(missing_ok=True)
 
     @staticmethod
     def _tree_node_to_dict(node: TreeNode) -> dict:
@@ -248,6 +290,10 @@ class AgentService:
     def workspace_download(self, session_id: str, relative_path: str, *, allow_skills: bool = False) -> tuple[Path, bool]:
         """返回下载目标；目录会打包为临时 ZIP，并由响应层负责删除。"""
         target = self._workspace_path(session_id, relative_path, allow_skills=allow_skills)
+        return self._workspace_archive(target, relative_path)
+
+    @staticmethod
+    def _workspace_archive(target, relative_path):
         if target.is_file():
             return target, False
         if not target.is_dir():
@@ -691,17 +737,26 @@ class AgentService:
             record = self.store.session_by_id(session_id)
             if record is None:
                 raise KeyError(f"未知会话：{session_id}") from exc
-            snapshot = None
-            if record.get("purpose") == "task":
-                with self.store.connect() as db:
-                    task = db.execute("SELECT input_json,workspace_evicted_at,workspace_expires_at,status FROM service_tasks WHERE session_id=?", (session_id,)).fetchone()
-                if task and (task["workspace_evicted_at"] or task["status"] in TERMINAL_STATUSES and task["workspace_expires_at"] and task["workspace_expires_at"] <= _now()):
-                    raise KeyError("该节点已过期，请重新申请") from exc
-                snapshot = json.loads(task["input_json"]).get("agent_snapshot") if task else None
             return self.create_session(
                 user_id=record["user_id"], title=record["title"],
-                _restore_id=session_id, agent_snapshot=snapshot,
+                _restore_id=session_id, agent_snapshot=self._task_session_snapshot(session_id, record),
             )
+
+    def _task_session_snapshot(self, session_id, record):
+        if record.get("purpose") != "task":
+            return None
+        with self.store.connect() as db:
+            task = db.execute(
+                "SELECT input_json,workspace_evicted_at,workspace_expires_at,status "
+                "FROM service_tasks WHERE session_id=?", (session_id,),
+            ).fetchone()
+        if not task:
+            return None
+        expired = (task["status"] in TERMINAL_STATUSES and task["workspace_expires_at"]
+                   and task["workspace_expires_at"] <= _now())
+        if task["workspace_evicted_at"] or expired:
+            raise KeyError("该节点已过期，请重新申请")
+        return json.loads(task["input_json"]).get("agent_snapshot")
 
     # ---------- Run 执行 ----------
 
