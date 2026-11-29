@@ -201,3 +201,38 @@ def test_worker_reads_staged_input_without_local_submission_directory(machine_ap
     finally:
         worker.stop()
         app.state.agent_service.run_manager.shutdown()
+
+
+def test_slow_input_upload_does_not_block_independent_cancellation(machine_app):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from umeko.host.tasks import TaskService
+
+    app, account, _, settings = machine_app
+    principal = {**app.state.identity_store.authenticate(account["token"]),
+                 "agent_id": app.state.fixture_agent["id"],
+                 "agent_definition": app.state.fixture_agent}
+    began, release = Event(), Event()
+
+    class SlowObjects(InMemoryObjects):
+        def put(self, key, source):
+            began.set()
+            assert release.wait(10)
+            super().put(key, source)
+
+    objects = SlowObjects()
+    writer = TaskService(app.state.agent_service, settings, input_objects=TaskInputs(objects))
+    other = TaskService(app.state.agent_service, settings, input_objects=TaskInputs(objects))
+    old = other.submit(principal, {"prompt": "independent"})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        uploading = pool.submit(writer.submit, principal, {"prompt": "slow", "files": [{
+            "name": "input.txt", "content_base64": "Zml4dHVyZQ==",
+        }]})
+        try:
+            assert began.wait(5)
+            cancellation = pool.submit(other.cancel, principal, old["id"])
+            assert cancellation.result(timeout=3)["status"] == "cancelled"
+        finally:
+            release.set()
+        assert uploading.result(timeout=5)["status"] == "queued"

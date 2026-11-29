@@ -77,6 +77,7 @@ class TaskService:
         self.service, self.store, self.settings = service, service.store, settings
         self.replicas = getattr(service, "replicas", None)
         self.input_objects = input_objects
+        self._staging_slots = threading.BoundedSemaphore(4)
         self.root = (service.data_root / "tasks").resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self._stop = threading.Event()
@@ -248,29 +249,30 @@ class TaskService:
             normalized["message_id"] = message_id
         task_id, stamp = "task_" + uuid.uuid4().hex, now()
         expires = (datetime.now(timezone.utc) + timedelta(seconds=self.settings.task_retention_seconds)).isoformat()
-        with self.store.connect() as db:
-            db.begin_write()
-            if db.execute("SELECT 1 FROM users WHERE id=?", (owner,)).fetchone() is None:
-                raise PermissionError("服务账号已删除")
-            if agent_id and db.execute("SELECT 1 FROM agent_definitions WHERE id=? AND enabled=1", (agent_id,)).fetchone() is None:
-                raise KeyError("智能体不存在或已停用")
-            if idempotency_key:
-                row = db.execute("SELECT * FROM service_tasks WHERE user_id=? AND agent_id=? AND request_key=?",
-                                 (owner, agent_id, idempotency_key)).fetchone()
-                if row:
-                    if row["request_hash"] != fingerprint:
-                        raise IdempotencyConflict("同一幂等键对应的输入不同")
-                    return self._visible(self._view(db, row), principal)
-            if context_id and db.execute("SELECT 1 FROM service_tasks WHERE context_id=? AND user_id=? AND agent_id=?",
-                                         (context_id, owner, agent_id)).fetchone() is None:
-                raise KeyError("Context 不存在或无权访问")
-            queued = db.execute("SELECT COUNT(*) FROM service_tasks WHERE status='queued'").fetchone()[0]
-            owned = db.execute("SELECT COUNT(*) FROM service_tasks WHERE user_id=? "
-                               "AND status NOT IN ('completed','failed','cancelled')", (owner,)).fetchone()[0]
-            if queued >= self.settings.task_queue_limit or owned >= self.settings.task_caller_limit:
-                raise QueueFull("任务队列已满，请稍后重试")
+        admission = (owner, agent_id, idempotency_key, context_id, fingerprint)
+        if self.input_objects is not None and contents:
+            # Slow object transfers must never hold the shared queue writer lock.
+            # This preflight avoids uploads for rejected/repeated requests. Actual
+            # admission below rechecks everything atomically before publication.
+            with self.store.connect() as db:
+                db.begin_write()
+                existing = self._admission(db, *admission)
+            if existing is not None:
+                return self._visible(existing, principal)
+            if not self._staging_slots.acquire(blocking=False):
+                raise QueueFull("附件暂存繁忙，请稍后重试")
             try:
                 self._stage_inputs(task_id, contents)
+            finally:
+                self._staging_slots.release()
+        with self.store.connect() as db:
+            db.begin_write()
+            existing = self._admission(db, *admission)
+            if existing is not None:
+                return self._visible(existing, principal)
+            try:
+                if self.input_objects is None:
+                    self._stage_inputs(task_id, contents)
                 db.execute("INSERT INTO service_tasks(id,user_id,source,context_id,status,input_json,"
                            "request_hash,request_key,created_at,updated_at,expires_at,caller_ip,agent_id,workspace_token) "
                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (task_id, owner, source, context_id or "ctx_" + uuid.uuid4().hex,
@@ -284,6 +286,28 @@ class TaskService:
         self._wake.set()
         logger.info("Machine task submitted: id=%s agent_id=%s source=%s caller_id=%s caller_ip=%s", task_id, agent_id or "default", source, owner, caller_ip or "unknown")
         return self._visible(result, principal)
+
+    def _admission(self, db, owner, agent_id, idempotency_key, context_id, fingerprint):
+        if db.execute("SELECT 1 FROM users WHERE id=?", (owner,)).fetchone() is None:
+            raise PermissionError("服务账号已删除")
+        if agent_id and db.execute("SELECT 1 FROM agent_definitions WHERE id=? AND enabled=1", (agent_id,)).fetchone() is None:
+            raise KeyError("智能体不存在或已停用")
+        if idempotency_key:
+            row = db.execute("SELECT * FROM service_tasks WHERE user_id=? AND agent_id=? AND request_key=?",
+                             (owner, agent_id, idempotency_key)).fetchone()
+            if row:
+                if row["request_hash"] != fingerprint:
+                    raise IdempotencyConflict("同一幂等键对应的输入不同")
+                return self._view(db, row)
+        if context_id and db.execute("SELECT 1 FROM service_tasks WHERE context_id=? AND user_id=? AND agent_id=?",
+                                     (context_id, owner, agent_id)).fetchone() is None:
+            raise KeyError("Context 不存在或无权访问")
+        queued = db.execute("SELECT COUNT(*) FROM service_tasks WHERE status='queued'").fetchone()[0]
+        owned = db.execute("SELECT COUNT(*) FROM service_tasks WHERE user_id=? "
+                           "AND status NOT IN ('completed','failed','cancelled')", (owner,)).fetchone()[0]
+        if queued >= self.settings.task_queue_limit or owned >= self.settings.task_caller_limit:
+            raise QueueFull("任务队列已满，请稍后重试")
+        return None
 
     @staticmethod
     def _visible(result, principal):
@@ -681,6 +705,17 @@ class TaskService:
                         db.begin_write()
                         if self.replicas:
                             self.replicas.require_owner(db)
+                        if self.input_objects is not None:
+                            # Never let an indefinitely queued task outlive the
+                            # staging prefix's deployment retention requirement.
+                            stamp, error = now(), "任务附件暂存已过期，请重新提交"
+                            expired = db.execute(
+                                "UPDATE service_tasks SET status='failed',error=?,completed_at=?,updated_at=?,expires_at=? "
+                                "WHERE status='queued' AND expires_at<=? RETURNING id",
+                                (error, stamp, stamp, expiry(self.settings), stamp),
+                            ).fetchall()
+                            for row in expired:
+                                self._event(db, row["id"], "task.failed", {"error": error})
                         rows = db.execute("SELECT id FROM service_tasks WHERE status='queued' ORDER BY created_at LIMIT ?",
                                           (available,)).fetchall()
                         for row in rows:

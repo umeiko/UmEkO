@@ -24,8 +24,11 @@ shared volume. Do not disable volume checks on the current server.
 - Keep staged machine inputs available to a different scheduler. Preserve
   attachment IDs and workspace file IDs across instances. Authorized A2A/MCP
   result paths must resolve committed bytes on either replica. Configure a
-  short lifecycle for the dedicated `staging/` prefix (longer than the
-  maximum task queue and execution window); never apply it to `sessions/`.
+  dedicated lifecycle for the `staging/` prefix. Keep staged objects for
+  longer than the configured task retention (the queue deadline) plus the
+  execution timeout and operational headroom. Never expire `sessions/` via
+  this rule. A failed admission after upload can leave an unreferenced staging
+  object, which this lifecycle collects.
 - Preserve the per-session skill snapshot and approval records together, outside
   user-readable surfaces. Never recreate a missing trust record by approving
   bytes from the restored workspace. Do not put keys, environment files or
