@@ -2,7 +2,7 @@
 
 > 自动生成：请修改源码或生成器，不直接编辑本文件。
 
-共 **75** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
+共 **76** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
 
 路径为应用内部路由；带前缀部署时在公共 URL 前加 `UMEKO_ADMIN_BASE_PATH`。认证与操作行为来自运行时管理契约。
 
@@ -84,6 +84,7 @@
 | POST | `/admin/v1/skill-security/{pack}/{member}` | 批准当前文件版本 |
 | DELETE | `/admin/v1/skill-security/{pack}/{member}` | 撤销文件可信版本 |
 | POST | `/admin/v1/skill-scripts/{pack}/{script_name}/test` | 测试已批准的技能脚本 |
+| GET | `/admin/v1/diagnostics/logs` | 查询服务错误日志 |
 | GET | `/admin/v1/diagnostics/sql` | SQL 诊断目录 |
 | POST | `/admin/v1/diagnostics/sql` | 执行诊断 SQL |
 | GET | `/admin/v1/openapi.json` | 管理接口规范 |
@@ -1389,6 +1390,28 @@ args 为 JSON 对象字符串，timeout 限制在 1–30 秒；整包受保护�
 | 响应码 | 内容 |
 | --- | --- |
 | 200 | application/json: object |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/diagnostics/logs
+
+查询服务错误日志
+
+认证：`umeko_admin` Cookie。
+
+从私有 OBS 读取各实例最近两小时内的结构化错误，可按请求 ID 和协议筛选。
+
+| 参数 | 位置 | 必填 | 类型与约束 |
+| --- | --- | --- | --- |
+| `minutes` | query | 否 | `{"default": 15, "maximum": 120, "minimum": 1, "title": "Minutes", "type": "integer"}` |
+| `limit` | query | 否 | `{"default": 50, "maximum": 200, "minimum": 1, "title": "Limit", "type": "integer"}` |
+| `request_id` | query | 否 | `{"anyOf": [{"pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "type": "string"}, {"type": "null"}], "title": "Request Id"}` |
+| `protocol` | query | 否 | `{"anyOf": [{"enum": ["mcp", "a2a", "rest", "http", "background"], "type": "string"}, {"type": "null"}], "title": "Protocol"}` |
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: ErrorPage |
+| 503 | OBS operations logs are disabled, unavailable or busy |
 | 422 | application/json: HTTPValidationError |
 | 401 | 未登录、会话失效或不是管理员。 |
 

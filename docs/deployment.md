@@ -795,3 +795,11 @@ for relative in sorted(set(approved) | {"scripts/run.py", "assets/config.json"})
 参考：[NGINX proxy_pass](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)、
 [FastAPI 代理与 root_path](https://fastapi.tiangolo.com/advanced/behind-a-proxy/)、
 [Uvicorn 设置](https://uvicorn.dev/settings/)。
+
+### 运行时错误的 OBS 汇总
+
+可选设置 `UMEKO_OPS_LOGS=true`，所有服务进程向同一私有 OBS 命名空间的 `logs/` 子前缀定时写入结构化错误。
+它不需要开启 OBS 工作区模式，不发送原始日志或凭据，查询窗口最多两小时。
+独立管理服务使用 `GET /admin/v1/diagnostics/logs`（管理员 Cookie）；嵌入模式可增加
+`GET /internal/umeko/logs`（私有运维鉴权）。部署内置手册的「资源监控与排查」页包含配置、查询参数、轮转、
+MCP 500 关联、启动诊断和热重试路径。不要把独立管理端口或嵌入式运维路由发布到公网 ALB。

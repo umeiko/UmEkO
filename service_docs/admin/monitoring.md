@@ -27,3 +27,69 @@
 Agent 因关键材料不可得而提交情况说明时，Task 可以是 `completed`，但文本会说明没有完成业务检查。复盘必须同时看结果文字、产物和工具返回，不能仅把 completed 当作检查通过。
 
 导出日志或截图求助前，去除模型密钥、服务凭据、用户文件内容和临时工作台的完整能力链接。
+
+## 服务错误日志（OBS）
+
+机器任务页只记录已创建的任务。MCP `initialize`、`tools/list`、`get_agent_info` 不创建任务；
+协议进入业务层之前的 500 也没有任务记录。运行时错误日志与任务记录是两套数据。
+
+### 启用与保留
+
+1. 安装 `umeko[obs]`，配置 `UMEKO_OBS_ENDPOINT`、`UMEKO_OBS_BUCKET`、
+   `UMEKO_OBS_PREFIX`、`UMEKO_OBS_ACCESS_KEY_ID` 和 `UMEKO_OBS_SECRET_ACCESS_KEY`。
+   临时凭据可加 `UMEKO_OBS_SECURITY_TOKEN`，内网 CA 可设 `UMEKO_OBS_CA_FILE`。
+2. 在每个实例上设 `UMEKO_OPS_LOGS=true` 后重启。日志默认关闭，可独立于 OBS 工作区模式启用。
+   同一套服务各实例使用相同命名空间，不同环境用不同前缀。可设 `UMEKO_OPS_LOG_INSTANCE` 为不含机密的副本标签，
+   并通过 `UMEKO_BUILD_REVISION` 传入构建提交号。
+3. 开启的实例约每 30 秒把结构化错误批量写到私有 `<前缀>/logs/`。
+   给该子前缀最小的列举、读、写、删除权限。保留两小时：接口始终排除已过期事件；
+   物理删除按批次和轮转周期执行，OBS 不可用、实例全停或积压时会延迟。日志建议使用无版本控制、无对象锁的私有桶，
+   否则普通删除可能保留历史版本。可用 `UMEKO_OPS_OBS_BUCKET` 和 `UMEKO_OPS_OBS_PREFIX`
+   为日志单独指定桶与命名空间，复用 OBS 地址和凭据。这里不是合规审计系统，也不保证所有错误无丢失。
+
+日志只含时间、实例标签、进程标识、PID、部署提交、请求 ID、协议、状态、异常类型、日志组件名及裁剪后的栈帧。
+不复制请求路径、请求体、Cookie、凭据、原始异常消息、文件绝对路径或局部变量。
+只收集 UmEkO HTTP 5xx、未捕获异常（含子应用启动阶段）和 UmEkO/MCP/A2A 模块的 ERROR 日志；
+未到达 UmEkO 的 ALB 错误、构造之前的错误及其他宿主服务日志不在此处。
+OBS 失败不阻断业务。队列、单次上传与查询均有上限，故障突发或进程崩溃时可能丢失部分待上传事件。
+
+### 查询接口
+
+| 入口 | 鉴权 | 用途 |
+| --- | --- | --- |
+| `GET /admin/v1/diagnostics/logs` | 独立管理服务的管理员 Cookie | 读取所有已上传实例的错误，路径应带管理前缀 |
+| `GET /internal/umeko/logs` | 宿主提供的私有运维鉴权 | 嵌入式宿主的等价日志查询（需显式挂载运维路由） |
+| `GET /internal/umeko/startup` | 同上 | 读直连实例的启动状态与诊断，不能代替请求级日志 |
+| `POST /internal/umeko/startup/retry` | 同上；Cookie 鉴权另需 CSRF 防护 | 修正依赖后，按 `{"instance_id":"诊断返回的实例 ID"}` 对同一失败实例热重试 |
+
+两个日志查询接口都支持 `minutes`（1–120，默认 15）、`limit`（1–200，默认 50）、
+`protocol`（`mcp`、`a2a`、`rest`、`http`、`background`）、`request_id`。
+返回 `events`、`retention_seconds` 和 `partial`。时间是 UTC Unix 秒；
+`partial=true` 表示有更多数据、读取窗口达到上限或有批次读取失败，不表示当前窗口没有其他错误。
+未开启或 OBS 不可用时返回 503。响应不缓存，不提供日志下载凭据。
+
+示例：`GET /admin/v1/diagnostics/logs?protocol=mcp&minutes=10&limit=30`。
+
+### 定位一次 MCP 500
+
+启用后记录客户端响应头 `X-Umeko-Request-Id`，等一个上传周期后按 `request_id` 检索。
+若网关提供 UUID 或十六进制格式的 `X-Request-ID`，UmEkO 会回显用于关联。让受信网关覆盖外部同名头，
+利用网关日志对照 HTTP 状态、上游状态和命中副本。请求 ID 不是认证信息，不能代替 ALB 日志。
+`mcp_lifespan_missing` 表示 MCP SDK 报告任务组未初始化，需核对命中 worker 的子应用 lifespan。
+其他错误按异常类型、栈帧、实例和 PID 对照一条同方法的成功请求，不要仅凭失败比例判断故障节点。
+
+### 启动诊断和热重试
+
+`ManagedRuntime` 是可选的嵌入式运行方式。宿主需在自身 lifespan 中管理它，并通过
+`runtime.operations_router(authorize=...)` 把上述三个运维接口挂到私有前缀。
+表中 `/internal/umeko` 是示例，不是默认开放的端口或地址。宿主仍须阻止公网 ALB 转发这些路由。
+子应用未成功启动时，启动诊断仍可用；如果构造前就失败，日志查询须通过另一已配置实例或由宿主提前注入日志读取器。
+
+热重试的 202 只表示已安排。再次查询同一实例的 `/startup`，确认 `ready` 后再做真实协议调用。
+健康实例和错误实例 ID 会被拒绝；`restart_required` 应由运维摘流量并重建该实例。热重试不是故障探针。
+
+独立服务没有默认热重试入口。启动失败时可从保留的容器日志导出受控字段：
+
+```sh
+python -m umeko.startup_diagnostics < container.log > umeko-startup.json
+```

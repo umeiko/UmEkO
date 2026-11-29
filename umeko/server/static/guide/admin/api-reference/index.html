@@ -1606,6 +1606,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1diagnosticslogs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/diagnostics/logs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#get-adminv1diagnosticssql" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2766,6 +2777,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1diagnosticslogs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/diagnostics/logs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#get-adminv1diagnosticssql" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2819,7 +2841,7 @@
 <blockquote>
 <p>自动生成：请修改源码或生成器，不直接编辑本文件。</p>
 </blockquote>
-<p>共 <strong>75</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
+<p>共 <strong>76</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
 <p>路径为应用内部路由；带前缀部署时在公共 URL 前加 <code>UMEKO_ADMIN_BASE_PATH</code>。认证与操作行为来自运行时管理契约。</p>
 <p>泛型 <code>object</code> / 任意 JSON 表示源码尚未声明完整字段模型，请结合各专题指南。表中响应码来自 OpenAPI，不包含中间件产生的全部错误。</p>
 <h2 id="_2">接口索引<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
@@ -3191,6 +3213,11 @@
 <td>POST</td>
 <td><code>/admin/v1/skill-scripts/{pack}/{script_name}/test</code></td>
 <td>测试已批准的技能脚本</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/admin/v1/diagnostics/logs</code></td>
+<td>查询服务错误日志</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -6004,6 +6031,72 @@
 <tr>
 <td>200</td>
 <td>application/json: object</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="get-adminv1diagnosticslogs">GET /admin/v1/diagnostics/logs<a class="headerlink" href="#get-adminv1diagnosticslogs" title="Permanent link">&para;</a></h2>
+<p>查询服务错误日志</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>从私有 OBS 读取各实例最近两小时内的结构化错误，可按请求 ID 和协议筛选。</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>位置</th>
+<th>必填</th>
+<th>类型与约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>minutes</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"default": 15, "maximum": 120, "minimum": 1, "title": "Minutes", "type": "integer"}</code></td>
+</tr>
+<tr>
+<td><code>limit</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"default": 50, "maximum": 200, "minimum": 1, "title": "Limit", "type": "integer"}</code></td>
+</tr>
+<tr>
+<td><code>request_id</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"anyOf": [{"pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "type": "string"}, {"type": "null"}], "title": "Request Id"}</code></td>
+</tr>
+<tr>
+<td><code>protocol</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"anyOf": [{"enum": ["mcp", "a2a", "rest", "http", "background"], "type": "string"}, {"type": "null"}], "title": "Protocol"}</code></td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: ErrorPage</td>
+</tr>
+<tr>
+<td>503</td>
+<td>OBS operations logs are disabled, unavailable or busy</td>
 </tr>
 <tr>
 <td>422</td>

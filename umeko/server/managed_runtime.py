@@ -4,18 +4,21 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from umeko.operations_logs import ErrorPage
+from umeko.server.operations import LogLimit, LogMinutes, Protocol, RequestID, read_errors
 from umeko.startup_diagnostics import StartupCleanupFailed, StartupJournal, startup_phase
 
 
 class ManagedRuntime:
     """One runtime per host event loop; each failed attempt uses a new app."""
 
-    def __init__(self, create_app):
+    def __init__(self, create_app, *, operations_logs=None):
         self._factory = create_app
+        self._operations_logs = operations_logs
         self._journal = StartupJournal()
         self._state = "idle"
         self._attempt = None
@@ -68,6 +71,8 @@ class ManagedRuntime:
             try:
                 with startup_phase("construct"):
                     app = await asyncio.to_thread(self._factory)
+                    if self._operations_logs is None:
+                        self._operations_logs = getattr(app.state, "operations_logs", None)
                 # Enter AND exit in this task: MCP's AnyIO task group is task-affine.
                 with startup_phase("managed"):
                     async with app.router.lifespan_context(app) as state:
@@ -115,6 +120,13 @@ class ManagedRuntime:
                 "Cache-Control": "no-store",
                 "Content-Disposition": 'attachment; filename="umeko-startup.json"',
             })
+
+        @router.get("/logs")
+        def error_logs(
+            response: Response, minutes: LogMinutes = 15, limit: LogLimit = 50,
+            request_id: RequestID = None, protocol: Protocol | None = None,
+        ) -> ErrorPage:
+            return read_errors(self._operations_logs, response, minutes, limit, request_id, protocol)
 
         @router.post("/startup/retry", status_code=202)
         async def retry_startup(payload: RetryTarget):
