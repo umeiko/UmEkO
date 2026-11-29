@@ -100,6 +100,7 @@ def create_app(
     workspace_root: str | Path = "output",
     profile: Profile = CLOUD_PROFILE,
     command_runner=None,
+    *, experimental_task_checkpoint=None,
 ) -> FastAPI:
     ui_dir = ui_directory(settings)
     base_path = normalize_base_path(settings.base_path)
@@ -167,7 +168,7 @@ def create_app(
     with service.skill_approvals.lock:
         install_builtin_agents(service.agent_registry, service._skills_library_dir())
     service.agent_card = AgentCards(store)
-    service.task_service = TaskService(service, settings)
+    service.task_service = TaskService(service, settings, experimental_checkpoint=experimental_task_checkpoint)
     service.resource_monitor = ResourceMonitor(service, service.task_service)
     app.state.task_service = service.task_service
     app.state.identity_store = identities

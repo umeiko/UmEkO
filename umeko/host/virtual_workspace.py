@@ -1,0 +1,309 @@
+"""Experimental workspace persistence. Not wired into production sessions."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+from pathlib import PureWindowsPath
+import re
+from types import MappingProxyType
+from typing import Mapping, Protocol
+
+ROOTS = ("workspace", "attachments", "generate")
+MAX_BYTES = 32 * 1024 * 1024
+MAX_FILE = 8 * 1024 * 1024
+MAX_ENTRIES = 256
+_TOKEN = re.compile(r"[a-f0-9]{32}")
+_SHA = re.compile(r"[a-f0-9]{64}")
+Entry = bytes | None  # None represents a directory; empty files are b"".
+
+
+class WorkspaceConflict(RuntimeError):
+    """Another instance advanced the workspace revision."""
+
+
+class WorkspaceLimit(ValueError):
+    """Workspace snapshot exceeds the experiment's portability limits."""
+
+
+class BlobStore(Protocol):
+    namespace: str
+
+    def put(self, key: str, body: bytes) -> None: ...
+    def get(self, key: str, size: int) -> bytes: ...
+
+
+class ObsBlobs:
+    """Adapter for a caller-provided Huawei OBS SDK client and an existing bucket."""
+
+    def __init__(self, client, bucket: str, *, prefix: str = "umeko-experimental", namespace: str):
+        if not bucket or not namespace or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", prefix):
+            raise ValueError("OBS bucket, prefix and a stable deployment namespace are required")
+        self._client, self._bucket, self._prefix = client, bucket, prefix
+        self.namespace = hashlib.sha256(f"{namespace}\0{bucket}\0{prefix}".encode()).hexdigest()
+
+    def put(self, key, body):
+        # BytesIO preserves the exact payload, including non-UTF-8 content.
+        response = self._client.putContent(self._bucket, f"{self._prefix}/{key}", io.BytesIO(body))
+        if not 200 <= response.status < 300:
+            raise OSError("OBS workspace write failed")
+
+    def get(self, key, size):
+        response = self._client.getObject(self._bucket, f"{self._prefix}/{key}", loadStreamInMemory=False)
+        if not 200 <= response.status < 300:
+            raise OSError("OBS workspace read failed")
+        stream = response.body.response
+        try:
+            data = bytearray()
+            while len(data) <= size:
+                chunk = stream.read(min(64 * 1024, size + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            return bytes(data)
+        finally:
+            stream.close()
+
+
+class S3Blobs:
+    """Optional adapter for a caller-owned S3-compatible client (MinIO in the lab)."""
+
+    def __init__(self, client, bucket, *, namespace, prefix="umeko-experimental"):
+        if not bucket or not namespace or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", prefix):
+            raise ValueError("bucket, prefix and deployment namespace are required")
+        self._client, self._bucket, self._prefix = client, bucket, prefix
+        self.namespace = hashlib.sha256(f"{namespace}\0{bucket}\0{prefix}".encode()).hexdigest()
+
+    def put(self, key, body):
+        result = self._client.put_object(Bucket=self._bucket, Key=f"{self._prefix}/{key}", Body=body)
+        if not 200 <= result["ResponseMetadata"]["HTTPStatusCode"] < 300:
+            raise OSError("对象存储写入失败")
+
+    def get(self, key, size):
+        result = self._client.get_object(Bucket=self._bucket, Key=f"{self._prefix}/{key}")
+        stream = result["Body"]
+        try:
+            return stream.read(size + 1)
+        finally:
+            stream.close()
+
+def check_path(name: str, *, root_ok: bool = True) -> str:
+    parts = name.split("/")
+    if (len(name) > 512 or len(parts) > 24 or parts[0] not in ROOTS
+            or not root_ok and len(parts) == 1
+            or any(not part or part in {".", ".."} or part != part.rstrip(" .")
+                   or PureWindowsPath(part).is_reserved() or any(ord(ch) < 32 or ch in '\\:*?"<>|' for ch in part)
+                   for part in parts)):
+        raise ValueError("工作区仅接受合法的会话相对路径")
+    return name
+
+
+def _validate(entries):
+    if len(entries) > MAX_ENTRIES:
+        raise WorkspaceLimit("虚拟工作区文件或目录数量超过实验限制")
+    if any(root not in entries or entries[root] is not None for root in ROOTS):
+        raise ValueError("工作区根目录缺失")
+    size = 0
+    folded = set()
+    for name, body in entries.items():
+        check_path(name)
+        if name.casefold() in folded:
+            raise ValueError("不允许仅大小写不同的路径")
+        folded.add(name.casefold())
+        parent, _, _ = name.rpartition("/")
+        if parent and (parent not in entries or entries[parent] is not None):
+            raise ValueError("工作区父目录缺失")
+        if body is not None:
+            if not isinstance(body, bytes) or len(body) > MAX_FILE:
+                raise WorkspaceLimit("虚拟工作区单文件超过实验限制")
+            size += len(body)
+    if size > MAX_BYTES:
+        raise WorkspaceLimit("虚拟工作区总大小超过实验限制")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    workspace_id: str
+    revision: int
+    entries: Mapping[str, Entry]
+
+
+class DatabaseWorkspace:
+    """SQL stores the authoritative manifest; payloads may be stored in OBS."""
+
+    def __init__(self, database, workspace_id: str, *, blobs: BlobStore | None = None):
+        if not _TOKEN.fullmatch(workspace_id):
+            raise ValueError("workspace_id must be a server-assigned UUID hex")
+        self.database, self.workspace_id, self.blobs = database, workspace_id, blobs
+        self.storage_id = "sql" if blobs is None else "obs:" + blobs.namespace
+        with database.connect() as db:
+            db.lock_schema()
+            binary = "BYTEA" if db.postgres else "BLOB"
+            db.execute("""CREATE TABLE IF NOT EXISTS experimental_workspaces (
+                workspace_id TEXT PRIMARY KEY, revision BIGINT NOT NULL,
+                storage_id TEXT NOT NULL, manifest TEXT NOT NULL)""")
+            db.execute(f"""CREATE TABLE IF NOT EXISTS experimental_workspace_objects (
+                workspace_id TEXT NOT NULL, digest TEXT NOT NULL, body {binary} NOT NULL,
+                PRIMARY KEY (workspace_id, digest))""")
+            db.execute("""INSERT INTO experimental_workspaces VALUES (?,0,?,?)
+                         ON CONFLICT(workspace_id) DO NOTHING""",
+                       (workspace_id, self.storage_id, json.dumps(dict.fromkeys(ROOTS))))
+            self._row(db)
+
+    def _row(self, db):
+        row = db.execute("SELECT revision,storage_id,manifest FROM experimental_workspaces WHERE workspace_id=?",
+                         (self.workspace_id,)).fetchone()
+        if row is None or row["storage_id"] != self.storage_id:
+            raise ValueError("虚拟工作区不存在或存储配置不一致")
+        return row
+
+    def _key(self, digest):
+        return f"{self.workspace_id}/{digest}"
+
+    def snapshot(self):
+        with self.database.connect() as db:
+            row = self._row(db)
+            revision, manifest = row["revision"], json.loads(row["manifest"])
+            if len(manifest) > MAX_ENTRIES:
+                raise WorkspaceLimit("虚拟工作区条目超过实验限制")
+            entries, bodies, total = {}, {}, 0
+            for name, item in manifest.items():
+                check_path(name)
+                if item is None:
+                    entries[name] = None
+                    continue
+                digest, size = item
+                if not isinstance(size, int) or not 0 <= size <= MAX_FILE or not _SHA.fullmatch(digest):
+                    raise OSError("工作区文件元数据无效")
+                total += size
+                if total > MAX_BYTES:
+                    raise WorkspaceLimit("虚拟工作区总大小超过实验限制")
+                if digest not in bodies:
+                    if self.blobs is not None:
+                        body = self.blobs.get(self._key(digest), size)
+                    else:
+                        result = db.execute(
+                            "SELECT body FROM experimental_workspace_objects WHERE workspace_id=? AND digest=?",
+                            (self.workspace_id, digest)).fetchone()
+                        if result is None:
+                            raise OSError("工作区文件内容缺失")
+                        body = bytes(result["body"])
+                    if not isinstance(body, bytes) or len(body) != size or hashlib.sha256(body).hexdigest() != digest:
+                        raise OSError("工作区文件内容校验失败")
+                    bodies[digest] = body
+                if len(bodies[digest]) != size:
+                    raise OSError("工作区文件大小不一致")
+                entries[name] = bodies[digest]
+        _validate(entries)
+        return Snapshot(self.workspace_id, revision, MappingProxyType(entries))
+
+    def commit(self, base: Snapshot, entries: Mapping[str, Entry]) -> int:
+        if base.workspace_id != self.workspace_id:
+            raise ValueError("快照不属于当前工作区")
+        _validate(entries)
+        if entries == base.entries:
+            return base.revision
+        known = {hashlib.sha256(body).hexdigest() for body in base.entries.values() if body is not None}
+        manifest, uploads = {}, {}
+        for name, body in entries.items():
+            if body is None:
+                manifest[name] = None
+            else:
+                digest = hashlib.sha256(body).hexdigest()
+                manifest[name] = [digest, len(body)]
+                if digest not in known:
+                    uploads[digest] = body
+        # Publish immutable objects first; only a committed manifest makes them visible.
+        # An upload or CAS failure can leave unreferenced objects, never a partial tree.
+        if self.blobs is not None:
+            for digest, body in uploads.items():
+                self.blobs.put(self._key(digest), body)
+        with self.database.connect() as db:
+            changed = db.execute(
+                "UPDATE experimental_workspaces SET revision=revision+1, manifest=? "
+                "WHERE workspace_id=? AND revision=? AND storage_id=?",
+                (json.dumps(manifest, ensure_ascii=True), self.workspace_id, base.revision, self.storage_id))
+            if changed.rowcount != 1:
+                raise WorkspaceConflict("工作区已被其他实例更新，请重新读取后重试")
+            if self.blobs is None:
+                for digest, body in uploads.items():
+                    db.execute("INSERT INTO experimental_workspace_objects VALUES (?,?,?) "
+                               "ON CONFLICT(workspace_id,digest) DO NOTHING",
+                               (self.workspace_id, digest, body))
+        return base.revision + 1
+
+    def put_file(self, name: str, body: bytes):
+        check_path(name, root_ok=False)
+        base = self.snapshot()
+        entries = dict(base.entries)
+        if name in entries and entries[name] is None:
+            raise IsADirectoryError(name)
+        parent, _, _ = name.rpartition("/")
+        levels = parent.split("/")
+        for i in range(1, len(levels) + 1):
+            entries.setdefault("/".join(levels[:i]), None)
+        entries[name] = body
+        return self.commit(base, entries)
+
+    def read_file(self, name: str) -> bytes:
+        check_path(name, root_ok=False)
+        entries = self.snapshot().entries
+        if name not in entries:
+            raise FileNotFoundError(name)
+        body = entries[name]
+        if body is None:
+            raise IsADirectoryError(name)
+        return body
+
+
+def capture_projection(root, should_cancel=None):
+    """Collect file bytes only from the approved task/agent roots."""
+    import os
+    from pathlib import Path
+    from ..cancellation import raise_if_cancelled
+    from ..file_operations import is_link
+
+    root = Path(root).resolve()
+    entries, total = {}, 0
+    for name in ROOTS:
+        start = root / name
+        if is_link(start) or not start.is_dir():
+            raise ValueError("工作区根目录必须为普通目录")
+        entries[name] = None
+        for folder, dirs, files in os.walk(start, followlinks=False):
+            for leaf in dirs + files:
+                raise_if_cancelled(should_cancel)
+                path = Path(folder) / leaf
+                relative = check_path(path.relative_to(root).as_posix())
+                if is_link(path) or not (path.is_file() or path.is_dir()):
+                    raise ValueError("不允许链接或特殊文件")
+                if len(entries) >= MAX_ENTRIES:
+                    raise WorkspaceLimit("虚拟工作区文件或目录数量超过实验限制")
+                if path.is_dir():
+                    entries[relative] = None
+                    continue
+                with path.open("rb") as stream:
+                    data = stream.read(min(MAX_FILE, MAX_BYTES - total) + 1)
+                total += len(data)
+                if len(data) > MAX_FILE or total > MAX_BYTES:
+                    raise WorkspaceLimit("虚拟工作区文件大小超过实验限制")
+                entries[relative] = data
+    return entries
+
+
+class VirtualTaskCheckpoint:
+    """Single-worker pilot: save one successful A2A/MCP task projection."""
+
+    def __init__(self, database, *, blobs=None):
+        self.database, self.blobs = database, blobs
+
+    def workspace(self, task_id):
+        if not task_id.startswith("task_"):
+            raise ValueError("非法实验任务标识")
+        return DatabaseWorkspace(self.database, task_id.removeprefix("task_"), blobs=self.blobs)
+
+    def __call__(self, task_id, root):
+        entries = capture_projection(root)
+        workspace = self.workspace(task_id)
+        return workspace.commit(workspace.snapshot(), entries)

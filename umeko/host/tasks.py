@@ -73,9 +73,12 @@ def validate_input(payload: dict) -> tuple[dict, list[bytes]]:
 
 
 class TaskService:
-    def __init__(self, service, settings):
+    def __init__(self, service, settings, *, experimental_checkpoint=None):
         self.service, self.store, self.settings = service, service.store, settings
         self.replicas = getattr(service, "replicas", None)
+        if experimental_checkpoint is not None and self.replicas is not None:
+            raise ValueError("experimental task checkpoints require single-worker ownership mode")
+        self.experimental_checkpoint = experimental_checkpoint
         self.root = (service.data_root / "tasks").resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self._stop = threading.Event()
@@ -760,6 +763,10 @@ class TaskService:
             status = run.status if run.finished else "failed"
             reply = self.service.web_text(session.id, run.reply)
             error = self.service.web_text(session.id, run.error) if run.finished else "服务停止，任务执行已中断"
+            if status == "completed" and self.experimental_checkpoint is not None:
+                # Publish the checkpoint before success becomes visible to A2A/MCP callers.
+                # Compatibility tools operate in the executing host's temporary projection.
+                self.experimental_checkpoint(task_id, session.root)
             with self.store.connect() as db:
                 db.begin_write()
                 self._verify_task_owner(db, task_id)
