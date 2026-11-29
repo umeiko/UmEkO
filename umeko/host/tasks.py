@@ -399,8 +399,14 @@ class TaskService:
                 return None
             if row["session_id"] and self.store.session_by_id(row["session_id"]) is None:
                 return None
-            if row["session_id"] and not (self.service.data_root / "users" / row["user_id"] / "sessions" / row["session_id"]).is_dir():
-                return None
+            if row["session_id"]:
+                if self.result_checkpoints is not None:
+                    # A capability authorizes an existing committed workspace,
+                    # not a cache on whichever replica received the request.
+                    if self.result_checkpoints.current(row["session_id"], connection=db) is None:
+                        return None
+                elif session_root(self.service.data_root, row["user_id"], row["session_id"]) is None:
+                    return None
             if not row["session_id"] and row["status"] in TERMINAL:
                 return None
             return {**dict(row), "snapshot": json.loads(row["input_json"]).get("agent_snapshot") or {}}

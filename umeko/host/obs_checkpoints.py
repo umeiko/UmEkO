@@ -234,8 +234,8 @@ class Checkpoints:
             raise CheckpointError("Invalid workspace checkpoint identifier")
         return f"sessions/{session_id}/{digest}.zip"
 
-    def current(self, session_id):
-        with self.store.connect() as db:
+    def current(self, session_id, *, connection=None):
+        with (self.store.connect() if connection is None else nullcontext(connection)) as db:
             row = db.execute("SELECT revision,digest,size FROM replica_workspace_checkpoints WHERE session_id=?",
                              (session_id,)).fetchone()
         return Revision(row["revision"], row["digest"], row["size"]) if row else None

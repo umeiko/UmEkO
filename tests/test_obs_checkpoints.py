@@ -448,3 +448,73 @@ def test_application_continues_session_after_replica_and_disk_loss(tmp_path, tes
         assert (state.root / "generate" / "report.txt").read_bytes() == b"second replica"
         assert not (state.root / "skill_trust").exists()
         assert not list(tmp_path.rglob(".umeko-replica-volume-*"))
+
+
+def test_machine_workspace_capability_continues_on_clean_replica(tmp_path, test_database_url, monkeypatch):
+    if not test_database_url:
+        pytest.skip("PostgreSQL replica integration")
+    from shutil import rmtree
+    from urllib.parse import urlsplit
+
+    from fastapi.testclient import TestClient
+
+    from conftest import wait_task
+    from umeko.agent import UmekoAgent
+    from umeko.config import ModelConfig, Settings
+    from umeko.host.identities import SCOPES
+    from umeko.server.app import create_app
+
+    class ObjectsFixture(InMemoryObjects):
+        namespace = "d" * 64
+
+        def check(self):
+            pass
+
+    def chat(agent, prompt, images=None):
+        report = agent._output_root / "generate" / "report.txt"
+        if prompt.startswith("continue"):
+            assert report.read_bytes() == b"original"
+            note = b"continued"
+        else:
+            note = b"original"
+        report.write_bytes(note)
+        agent._skills["submit_results"].handler(text=note.decode(), files=[{"path": "generate/report.txt"}])
+        return note.decode()
+
+    monkeypatch.setattr(UmekoAgent, "chat", chat)
+    settings = Settings(ModelConfig("fixture", "synthetic", "https://unused.invalid"),
+                        database_url=test_database_url, replica_mode=True)
+    objects = ObjectsFixture()
+    monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills-a"))
+    first = create_app(settings, data_root=tmp_path / "data-a", workspace_root=tmp_path / "out-a", object_store=objects)
+    monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills-b"))
+    second = create_app(settings, data_root=tmp_path / "data-b", workspace_root=tmp_path / "out-b", object_store=objects)
+
+    first.state.agent_service.agent_registry.save({
+        "slug": "fixture", "name": "Fixture Agent", "description": "Fixture", "skill_names": [],
+    })
+    account = first.state.identity_store.create("fixture", sorted(SCOPES))
+    with TestClient(first, base_url="http://127.0.0.1") as client:
+        sent = client.post("/agent/fixture/v1/tasks", json={"prompt": "start"},
+                           headers={"Authorization": "Bearer " + account["token"]})
+        assert sent.status_code == 202, sent.text
+        result = wait_task(client, sent.json()["id"], account["token"])
+        assert result["status"] == "completed", result
+        workspace = urlsplit(result["workspace_url"]).path
+    rmtree(tmp_path / "data-a")
+
+    with TestClient(second, base_url="http://127.0.0.1") as client:
+        landing = client.get(workspace)
+        assert landing.status_code == 200, landing.text
+        bootstrap = client.get(workspace + "/v1/temporary")
+        assert bootstrap.status_code == 200, bootstrap.text
+        sid = bootstrap.json()["session_id"]
+        scope = workspace + "/v1/sessions/" + sid
+        before = client.get(scope + "/workspace/files/content", params={"path": "generate/report.txt"})
+        assert before.content == b"original"
+        followup = client.post(scope + "/runs", json={"input": "continue"})
+        assert followup.status_code == 202, followup.text
+        events = client.get(workspace + "/v1/runs/" + followup.json()["id"] + "/events")
+        assert "run.completed" in events.text, events.text
+        after = client.get(scope + "/workspace/files/content", params={"path": "generate/report.txt"})
+        assert after.content == b"continued"
