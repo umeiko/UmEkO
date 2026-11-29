@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
+from io import BytesIO
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -281,3 +282,37 @@ class Checkpoints:
             if archive.stat().st_size != revision.size or _digest(archive) != revision.digest:
                 raise CheckpointError("Workspace checkpoint failed its SHA-256 or size check")
             unpack(archive, target)
+
+
+class TaskInputs:
+    """Temporary immutable input bytes; workers use only the validated DB manifest."""
+
+    def __init__(self, objects: Objects):
+        self.objects = objects
+
+    @staticmethod
+    def _key(task_id, index, digest):
+        if (not re.fullmatch(r"task_[a-f0-9]{32}", task_id) or not 0 <= index < 10
+                or not _SHA.fullmatch(digest)):
+            raise CheckpointError("Invalid staged task input identifier")
+        return f"staging/{task_id}/{index}-{digest}"
+
+    def store_inputs(self, task_id, contents):
+        if not contents:
+            return
+        with tempfile.TemporaryDirectory(prefix="umeko-task-input-") as directory:
+            source = Path(directory) / "input"
+            for index, data in enumerate(contents):
+                digest = hashlib.sha256(data).hexdigest()
+                source.write_bytes(data)
+                self.objects.put(self._key(task_id, index, digest), source)
+
+    def read_input(self, task_id, index, digest, size):
+        if not 0 <= size <= 20 * 1024**2:
+            raise CheckpointError("Invalid staged task input size")
+        target = BytesIO()
+        self.objects.read(self._key(task_id, index, digest), target, size)
+        data = target.getvalue()
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            raise CheckpointError("Staged task input integrity check failed")
+        return data

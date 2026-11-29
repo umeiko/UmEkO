@@ -23,7 +23,9 @@ shared volume. Do not disable volume checks on the current server.
   owner lease is live. Stale owners cannot replace the pointer.
 - Keep staged machine inputs available to a different scheduler. Preserve
   attachment IDs and workspace file IDs across instances. Authorized A2A/MCP
-  result paths must resolve committed bytes on either replica.
+  result paths must resolve committed bytes on either replica. Configure a
+  short lifecycle for the dedicated `staging/` prefix (longer than the
+  maximum task queue and execution window); never apply it to `sessions/`.
 - Preserve the per-session skill snapshot and approval records together, outside
   user-readable surfaces. Never recreate a missing trust record by approving
   bytes from the restored workspace. Do not put keys, environment files or

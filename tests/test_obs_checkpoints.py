@@ -1,11 +1,12 @@
 from contextlib import contextmanager
+import hashlib
 import sqlite3
 from types import SimpleNamespace
 import zipfile
 
 import pytest
 
-from umeko.host.obs_checkpoints import CheckpointConflict, CheckpointError, Checkpoints, pack, unpack
+from umeko.host.obs_checkpoints import CheckpointConflict, CheckpointError, Checkpoints, TaskInputs, pack, unpack
 
 
 def test_roundtrip_exact_bytes_and_empty_directories(tmp_path):
@@ -150,3 +151,53 @@ def test_postgresql_checkpoint_lease_and_atomic_metadata(tmp_path, test_database
     finally:
         if not first._stop.is_set():
             first.stop()
+
+
+def test_task_inputs_are_available_on_a_different_worker_and_verified():
+    objects = InMemoryObjects()
+    writer, reader = TaskInputs(objects), TaskInputs(objects)
+    task_id = "task_" + "a" * 32
+    data = b"exact staged bytes"
+    digest = hashlib.sha256(data).hexdigest()
+    writer.store_inputs(task_id, [data, b""])
+    assert reader.read_input(task_id, 0, digest, len(data)) == data
+    assert reader.read_input(task_id, 1, hashlib.sha256(b"").hexdigest(), 0) == b""
+    objects.data[reader._key(task_id, 0, digest)] = b"?" * len(data)
+    with pytest.raises(CheckpointError, match="integrity"):
+        reader.read_input(task_id, 0, digest, len(data))
+
+
+def test_worker_reads_staged_input_without_local_submission_directory(machine_app, tmp_path):
+    import base64
+    import time
+
+    from umeko.host.tasks import TaskService
+
+    app, account, _, settings = machine_app
+    principal = {**app.state.identity_store.authenticate(account["token"]),
+                 "agent_id": app.state.fixture_agent["id"],
+                 "agent_definition": app.state.fixture_agent}
+    objects = InMemoryObjects()
+    writer = TaskService(app.state.agent_service, settings, input_objects=TaskInputs(objects))
+    worker = TaskService(app.state.agent_service, settings, input_objects=TaskInputs(objects))
+    writer.root, worker.root = tmp_path / "writer-inputs", tmp_path / "worker-inputs"
+    writer.root.mkdir()
+    worker.root.mkdir()
+    row = writer.submit(principal, {"prompt": "inspect", "files": [{
+        "name": "input.txt", "content_base64": base64.b64encode(b"remote input").decode(),
+    }]})
+    assert not list(writer.root.iterdir())
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            result = worker.get(principal, row["id"])
+            if result["status"] in {"completed", "failed"}:
+                break
+            time.sleep(0.03)
+        assert result["status"] == "completed", result
+        assert "remote input" in result["reply"]
+        assert not list(worker.root.iterdir())
+    finally:
+        worker.stop()
+        app.state.agent_service.run_manager.shutdown()

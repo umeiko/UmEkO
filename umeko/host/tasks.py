@@ -73,9 +73,10 @@ def validate_input(payload: dict) -> tuple[dict, list[bytes]]:
 
 
 class TaskService:
-    def __init__(self, service, settings):
+    def __init__(self, service, settings, *, input_objects=None):
         self.service, self.store, self.settings = service, service.store, settings
         self.replicas = getattr(service, "replicas", None)
+        self.input_objects = input_objects
         self.root = (service.data_root / "tasks").resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self._stop = threading.Event()
@@ -211,6 +212,20 @@ class TaskService:
         if candidate.exists():
             shutil.rmtree(candidate)
 
+    def _stage_inputs(self, task_id, contents):
+        if self.input_objects is not None:
+            self.input_objects.store_inputs(task_id, contents)
+        else:
+            directory = self._directory(task_id)
+            directory.mkdir()
+            for index, content in enumerate(contents):
+                (directory / str(index)).write_bytes(content)
+
+    def _staged_input(self, task_id, index, file):
+        if self.input_objects is not None:
+            return self.input_objects.read_input(task_id, index, file["sha256"], file["size"])
+        return (self._directory(task_id) / str(index)).read_bytes()
+
     def submit(self, principal: dict, payload: dict, *, source="rest", idempotency_key=None,
                context_id=None, message_id=None, caller_ip=None) -> dict:
         owner = require_scope(principal, "tasks:create")
@@ -254,11 +269,8 @@ class TaskService:
                                "AND status NOT IN ('completed','failed','cancelled')", (owner,)).fetchone()[0]
             if queued >= self.settings.task_queue_limit or owned >= self.settings.task_caller_limit:
                 raise QueueFull("任务队列已满，请稍后重试")
-            directory = self._directory(task_id)
             try:
-                directory.mkdir()
-                for i, content in enumerate(contents):
-                    (directory / str(i)).write_bytes(content)
+                self._stage_inputs(task_id, contents)
                 db.execute("INSERT INTO service_tasks(id,user_id,source,context_id,status,input_json,"
                            "request_hash,request_key,created_at,updated_at,expires_at,caller_ip,agent_id,workspace_token) "
                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (task_id, owner, source, context_id or "ctx_" + uuid.uuid4().hex,
@@ -722,8 +734,8 @@ class TaskService:
                 db.execute("UPDATE agent_sessions SET purpose='task' WHERE id=?", (session.id,))
             if payload["model_id"]:
                 self.store.set_session_model_override(session.id, payload["model_id"])
-            attachments = [self.service.save_file(session.id, item["name"], (self._directory(task_id) / str(i)).read_bytes())[0]
-                           for i, item in enumerate(payload["files"])]
+            attachments = [self.service.save_file(session.id, item["name"], self._staged_input(task_id, index, item))[0]
+                           for index, item in enumerate(payload["files"])]
             with self.store.connect() as db:
                 db.begin_write()
                 self._verify_task_owner(db, task_id)
