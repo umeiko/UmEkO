@@ -164,7 +164,7 @@ def create_app(
     identities = IdentityStore(store)
     service.identity_store = identities
     service.agent_registry = AgentRegistry(store)
-    with service.skill_approvals.lock:
+    with service.skill_approvals.bootstrap_lock:
         install_builtin_agents(service.agent_registry, service._skills_library_dir())
     service.agent_card = AgentCards(store)
     service.task_service = TaskService(service, settings)

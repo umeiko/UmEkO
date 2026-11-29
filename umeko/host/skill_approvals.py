@@ -53,6 +53,13 @@ class SkillApprovals:
             return replicas.lock("skill-library")
         return self._postgres_lock() if self.service.store.backend == "postgresql" else self._lock
 
+    @property
+    def bootstrap_lock(self):
+        # Installers seed only the disk fallback and use conflict-safe DB
+        # registration; do not serialize independent non-replica workers.
+        replicas = getattr(self.service, "replicas", None)
+        return replicas.lock("skill-library") if replicas else self._lock
+
     @contextmanager
     def _postgres_lock(self):
         if getattr(self._held, "locked", False):
