@@ -328,7 +328,8 @@ class TaskService:
                 "workspace_state": "expired" if self._workspace_expired(row) else "available",
                 "artifacts": [dict(a) for a in db.execute("SELECT id,name,media_type,size FROM service_task_artifacts WHERE task_id=?", (row["id"],))]}
 
-    def _owned(self, db, task_id, owner, agent_id=""):
+    @staticmethod
+    def _owned(db, task_id, owner, agent_id=""):
         row = db.execute("SELECT * FROM service_tasks WHERE id=? AND user_id=? AND agent_id=? "
                          "AND (expires_at>? OR status NOT IN ('completed','failed','cancelled'))",
                          (task_id, owner, agent_id, now())).fetchone()

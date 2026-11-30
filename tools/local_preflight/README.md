@@ -1,6 +1,6 @@
 # 无需内网部署，外部测试用
 
-UmEkO 的 Python 代码预检。只读本地 Git 工作树，不导入或执行项目代码，不连接服务，也不修改源码。它只用于开发和外部测试，不是运行时组件，不修改现有 CI。
+UmEkO 的 Python 代码预检。只读本地 Git 工作树和基线源码，不导入或执行项目代码，不连接服务，也不修改源码。发往 `main` 的 PR 和 `main` 推送都会运行 `codecheck` 作业。
 
 ## 使用方法
 
@@ -8,12 +8,15 @@ UmEkO 的 Python 代码预检。只读本地 Git 工作树，不导入或执行�
 
 ```sh
 python -m pip install -r tools/local_preflight/requirements.txt
-python tools/local_preflight/check.py --base origin/main
+python tools/local_preflight/check.py --base origin/main --new-only --fail-on warning --exclude-skill-sources
 python tools/local_preflight/check.py --fail-on never --format json > preflight.json
 python -m unittest discover -s tools/local_preflight -v
 ```
 
 - 不加 `--base` 扫全仓受 Git 跟踪的 Python 源码。`--base origin/main` 扫与基线分叉以来变更的整个 Python 文件，包括已暂存和未暂存的修改；新文件须先 `git add -N` 或暂存。需要本地存在对应的基线引用和共同祖先。
+- `--new-only` 比对同一检查器在基线和当前文件中的结果。跳过相同行上已存在的命中，即使该行因插入内容移动。Git 识别到的文件改名也参与映射。若修改函数体引入了定位在旧签名上的新问题，仍会报错。
+- CI 的基线是 PR 目标提交或 `main` 推送前的提交。新增的 error 和 warning 阻断作业，格式类 convention 只报告。可去掉 `--new-only` 查看所选文件中的历史问题。
+- 将上游同步到不同包名的仓库时，先保存目标仓库同步前的提交，再应用改名映射和适配补丁，并以该提交作为 `--base` 运行预检。导入根名、Cookie、令牌前缀、卷标和前端 meta 属于目标仓库的契约，在改名后的树上另做精确映射检查和部署冒烟测试。
 - 可指定路径，如 `python tools/local_preflight/check.py umeko/server tests`。不扫描第三方环境、运行数据、未跟踪文件或符号链接。
 - 默认任一级别命中退出 1；`--fail-on warning` 忽略仅有的格式告警，`--fail-on error` 只因错误返回 1；`--fail-on never` 只报告命中。工具环境或参数错误返回 2。
 - 每条结果含相对路径、行、列、规则和级别，不展示源码、字符串或命中的身份内容。独立规则配置不读取项目的 lint 配置，也不接受行内禁用注释。
@@ -40,8 +43,8 @@ python -m unittest discover -s tools/local_preflight -v
 | Q12 | warning | `try` 保护体内的导入，提示人工确认名称是否可能未初始化 |
 | Q13 | warning | 异常处理中重新抛异常且未指定 `from` |
 | Q14 | warning | 绑定内置名或旧名称 `file` |
-| Q15 | warning | 未使用的导入 |
-| Q16 | warning | 非测试代码用 `assert` |
+| Q15 | warning | 未使用的导入或局部赋值 |
+| Q16 | warning | 非测试代码用 `assert`，以及在测试辅助函数中用 `assert server.started` 做启动检查 |
 | Q17 | convention | 物理行超过 120 字符 |
 | Q18 | convention | 模块超过 1000 物理行 |
 

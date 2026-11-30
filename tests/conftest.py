@@ -118,7 +118,8 @@ def machine_server(machine_app, tmp_path):
     proxy = None
     proxy_args = []
     try:
-        assert server.started
+        if not server.started:
+            raise RuntimeError("Test Uvicorn server failed to start")
         if nginx:
             folder = tmp_path / "nginx"
             (folder / "logs").mkdir(parents=True)
