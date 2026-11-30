@@ -569,6 +569,8 @@ class AgentService:
                 run.emit("usage.delta", chars=len(text), kind="reasoning")
             elif event_type == ev.TOOL_TICK:
                 run.emit("usage.delta", chars=len(data.get("text", "")), kind="tool")
+            elif event_type == ev.MODEL_STATUS:
+                run.emit(ev.MODEL_STATUS, phase=data["phase"])
             elif event_type == ev.TOOL_STARTED:
                 run.emit("tool.started", name=data.get("name"),
                          arguments=data.get("arguments"))

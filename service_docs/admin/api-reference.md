@@ -193,11 +193,11 @@
 
 认证：`umeko_admin` Cookie。
 
-读取凭据鉴权或共享匿名模式。此设置不改变管理员 API 鉴权。
+读取凭据鉴权或共享匿名模式，以及默认开启的 A2A SSE 保活设置。
 
 | 响应码 | 内容 |
 | --- | --- |
-| 200 | application/json: object |
+| 200 | application/json: _ServiceAccessView |
 | 401 | 未登录、会话失效或不是管理员。 |
 
 ## PUT /admin/v1/service-access
@@ -206,7 +206,7 @@
 
 认证：`umeko_admin` Cookie。
 
-required 为凭据鉴权，anonymous 为共享免鉴权；匿名调用不按 IP 隔离身份。管理 API 始终需要管理员。
+auth_mode 可选 required 或 anonymous。a2a_sse_keepalive 控制新 A2A 流的 15 秒空闲保活，关闭后仍发送实际进度。仅更新提供的字段，管理 API 始终需要管理员。
 
 请求体：必填。
 
@@ -214,7 +214,7 @@ required 为凭据鉴权，anonymous 为共享免鉴权；匿名调用不按 IP 
 
 | 响应码 | 内容 |
 | --- | --- |
-| 200 | application/json: object |
+| 200 | application/json: _ServiceAccessView |
 | 422 | application/json: HTTPValidationError |
 | 401 | 未登录、会话失效或不是管理员。 |
 

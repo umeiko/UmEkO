@@ -11,6 +11,7 @@ from umeko.host.database import DatabaseIntegrityError
 from umeko.host.storage import Store
 
 SCOPES = frozenset({"tasks:create", "tasks:read", "tasks:cancel", "artifacts:read"})
+A2A_SSE_KEEPALIVE = "A2A_SSE_KEEPALIVE"
 
 
 def now() -> str:

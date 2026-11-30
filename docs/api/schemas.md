@@ -2046,6 +2046,47 @@
 ```json
 {
   "properties": {
+    "a2a_sse_keepalive": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "A2A Sse Keepalive"
+    },
+    "auth_mode": {
+      "anyOf": [
+        {
+          "enum": [
+            "required",
+            "anonymous"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Auth Mode"
+    }
+  },
+  "title": "_ServiceAccessIn",
+  "type": "object"
+}
+```
+
+### _ServiceAccessView
+
+```json
+{
+  "properties": {
+    "a2a_sse_keepalive": {
+      "title": "A2A Sse Keepalive",
+      "type": "boolean"
+    },
     "auth_mode": {
       "enum": [
         "required",
@@ -2056,9 +2097,10 @@
     }
   },
   "required": [
-    "auth_mode"
+    "auth_mode",
+    "a2a_sse_keepalive"
   ],
-  "title": "_ServiceAccessIn",
+  "title": "_ServiceAccessView",
   "type": "object"
 }
 ```

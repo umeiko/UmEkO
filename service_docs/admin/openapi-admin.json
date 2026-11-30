@@ -798,6 +798,42 @@
       },
       "_ServiceAccessIn": {
         "properties": {
+          "a2a_sse_keepalive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A2A Sse Keepalive"
+          },
+          "auth_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "required",
+                  "anonymous"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Mode"
+          }
+        },
+        "title": "_ServiceAccessIn",
+        "type": "object"
+      },
+      "_ServiceAccessView": {
+        "properties": {
+          "a2a_sse_keepalive": {
+            "title": "A2A Sse Keepalive",
+            "type": "boolean"
+          },
           "auth_mode": {
             "enum": [
               "required",
@@ -808,9 +844,10 @@
           }
         },
         "required": [
-          "auth_mode"
+          "auth_mode",
+          "a2a_sse_keepalive"
         ],
-        "title": "_ServiceAccessIn",
+        "title": "_ServiceAccessView",
         "type": "object"
       },
       "_ServiceAccountIn": {
@@ -2585,16 +2622,14 @@
     },
     "/admin/v1/service-access": {
       "get": {
-        "description": "读取凭据鉴权或共享匿名模式。此设置不改变管理员 API 鉴权。",
+        "description": "读取凭据鉴权或共享匿名模式，以及默认开启的 A2A SSE 保活设置。",
         "operationId": "service_access_admin_v1_service_access_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Service Access Admin V1 Service Access Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/_ServiceAccessView"
                 }
               }
             },
@@ -2617,7 +2652,7 @@
         "x-umeko-mutating": false
       },
       "put": {
-        "description": "required 为凭据鉴权，anonymous 为共享免鉴权；匿名调用不按 IP 隔离身份。管理 API 始终需要管理员。",
+        "description": "auth_mode 可选 required 或 anonymous。a2a_sse_keepalive 控制新 A2A 流的 15 秒空闲保活，关闭后仍发送实际进度。仅更新提供的字段，管理 API 始终需要管理员。",
         "operationId": "update_service_access_admin_v1_service_access_put",
         "requestBody": {
           "content": {
@@ -2634,9 +2669,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Service Access Admin V1 Service Access Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/_ServiceAccessView"
                 }
               }
             },

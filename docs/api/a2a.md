@@ -64,6 +64,7 @@ import os
 import httpx
 from a2a import types as a2a
 from a2a.client import ClientConfig, ClientFactory
+from google.protobuf.json_format import MessageToDict
 
 async def main():
     base = os.environ["UMEKO_SERVICE_URL"].rstrip("/")
@@ -81,6 +82,8 @@ async def main():
         async for event in client.send_message(request):
             if event.HasField("task"):
                 task_id = event.task.id
+            if event.HasField("status_update") and MessageToDict(event.status_update.metadata).get("umekoProgress"):
+                print(event.status_update.status.message.parts[0].text)
             if event.HasField("artifact_update"):
                 print(event.artifact_update)
         task = await client.get_task(a2a.GetTaskRequest(id=task_id, history_length=0))
@@ -111,6 +114,10 @@ SDK `streaming=False` 使用非流式发送。任务很长时可用 `return_imme
 - `ListTasks`：不提供任务列表，返回不支持操作；保存提交返回的 Task `id` 后使用 `GetTask`。
 - `CancelTask`：`id`，仅活跃任务可取消；已结束返回 TaskNotCancelable。取消请求后通过查询判断最终状态。
 - `SubscribeToTask`：`id`，订阅活跃任务；已结束任务用 GetTask 读取结果。
+
+发送流式消息和订阅都通过 `TaskStatusUpdateEvent` 推送任务进度，包括模型排队、等待首 Token 和工具调用名称。可从 `status.message.parts[0].text` 读取提示，`metadata.umekoProgress` 提供机器可读标识。工具参数、工具返回和模型内部思考不随进度披露。
+
+管理员可在「服务接入」打开或关闭 **A2A 流式保活**，默认开启。任务活跃且事件流空闲约 15 秒时，服务发送文本为 `<running>` 的状态事件，`metadata.umekoProgress` 为 `heartbeat`。保活不会写进最终产物。设置在新流上生效；关闭后实际进度仍然发送。代理需要关闭 SSE 缓冲，若存在整条请求的时长上限，可使用异步提交加轮询。
 
 流式响应为 SSE 中的 JSON-RPC 结果。回复增量使用 `TaskArtifactUpdateEvent`，最终回复以 `append=false` 替换已累积的内容；最终状态使用 `TaskStatusUpdateEvent`。响应产物的第一个 Part 保留自然语言文本，后续 data Part 提供 Agent 的结果 JSON（text/files）；最终文件由 Agent 明确选择并经平台校验，文件项的 file_id 可交给同一 Agent 的 MCP download_file 或 REST 序号下载入口。产物 URL 指向受保护 REST 下载入口，需带有效服务凭据。
 

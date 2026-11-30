@@ -12,6 +12,7 @@ import UiTabs from '../../shared/UiTabs.vue';
 import McpDisclosure from '../McpDisclosure.vue';
 const accounts = ref([]),
   mode = ref('required'),
+  keepalive = ref(true),
   data = ref({ agents: [], skills: [], models: [] }),
   loading = ref(true),
   error = ref('');
@@ -63,12 +64,14 @@ const authHelp = computed(() =>
 async function refresh() {
   error.value = '';
   try {
-    const [a, b] = await Promise.all([
+    const [a, b, access] = await Promise.all([
       api('GET', '/admin/v1/service-accounts'),
       api('GET', '/admin/v1/agents'),
+      api('GET', '/admin/v1/service-access'),
     ]);
     accounts.value = a.accounts;
-    mode.value = a.auth_mode;
+    mode.value = access.auth_mode;
+    keepalive.value = access.a2a_sse_keepalive ?? true;
     data.value = b;
   } catch (e) {
     error.value = e.message;
@@ -80,7 +83,10 @@ onMounted(refresh);
 const modelName = (id) => data.value.models.find((m) => m.id === id)?.name || tr('模型已删除');
 async function saveMode() {
   await run(async () => {
-    await api('PUT', '/admin/v1/service-access', { auth_mode: mode.value });
+    await api('PUT', '/admin/v1/service-access', {
+      auth_mode: mode.value,
+      a2a_sse_keepalive: keepalive.value,
+    });
     notify(tr('接入方式已保存，立即生效'));
   });
 }
@@ -346,8 +352,19 @@ function manageSkills() {
           :aria-label="tr('接入方式')"
         >
           <option value="required">{{ tr('凭据鉴权') }}</option>
-          <option value="anonymous">{{ tr('免鉴权（内网使用）') }}</option></select
-        ><button class="primary" @click="saveMode">{{ tr('保存接入方式') }}</button>
+          <option value="anonymous">{{ tr('免鉴权（内网使用）') }}</option>
+        </select>
+        <label class="row">
+          <input id="a2a-sse-keepalive" v-model="keepalive" type="checkbox" />
+          {{ tr('A2A 流式保活') }}
+        </label>
+        <HelpTip
+          :text="tr('A2A 流持续空闲时每 15 秒发送保活状态。关闭后仍会推送工具进度和结果。')"
+          :label="tr('A2A 流式保活说明')"
+        />
+        <button class="primary" :disabled="loading || !!error" @click="saveMode">
+          {{ tr('保存接入方式') }}
+        </button>
       </div>
     </section>
     <section id="agent-management" class="card">

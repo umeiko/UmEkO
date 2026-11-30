@@ -144,6 +144,7 @@ def _collect_stream(
     on_reasoning=None,
     t0=None,
     should_cancel: CancelCheck = None,
+    on_first_token=None,
 ) -> SimpleNamespace:
     """把流式响应收干并拼成与非流式一致的结构（choices[0].message）。
 
@@ -180,6 +181,11 @@ def _collect_stream(
         if not getattr(chunk, "choices", None):
             continue
         delta = chunk.choices[0].delta
+        if on_first_token is not None and any(getattr(delta, key, None) for key in (
+            "content", "reasoning_content", "tool_calls",
+        )):
+            on_first_token("responding")
+            on_first_token = None
         if getattr(delta, "reasoning_content", None):
             reasoning_parts.append(delta.reasoning_content)
             reasoning_chars += len(delta.reasoning_content)
@@ -252,8 +258,9 @@ def _usage_dict(usage) -> dict | None:
 
 
 class LLMClient:
-    def __init__(self, model: ModelConfig):
+    def __init__(self, model: ModelConfig, *, on_request_status=None):
         self._model = model
+        self._on_request_status = on_request_status
         model_id = getattr(model, "model_id", None)
         limit = getattr(model, "max_concurrent_requests", 0)
         factory = getattr(model, "queue_factory", None)
@@ -323,10 +330,12 @@ class LLMClient:
         return self._model.name
 
     def _request_slot(self, should_cancel: CancelCheck):
-        return self._call_queue.slot(
-            should_cancel,
-            on_wait=lambda: logger.info("[llm] 模型 %s 并发已满，调用排队等待", self.model_name),
-        )
+        def on_wait():
+            logger.info("[llm] 模型 %s 并发已满，调用排队等待", self.model_name)
+            if self._on_request_status is not None:
+                self._on_request_status("queued")
+
+        return self._call_queue.slot(should_cancel, on_wait=on_wait)
 
     def _completion(self, should_cancel: CancelCheck = None, **kwargs):
         """统一请求入口：强制非流式。
@@ -335,6 +344,8 @@ class LLMClient:
         chunk 迭代器而非 ChatCompletion；此处兜底收流拼接，调用方无感。
         """
         with self._request_slot(should_cancel):
+            if self._on_request_status is not None:
+                self._on_request_status("waiting_first_token")
             _log_request(stream=False, **kwargs)
             t0 = time.monotonic()
             client = self._get_client()
@@ -348,11 +359,14 @@ class LLMClient:
                         logger.warning("服务端无视 stream=false 返回了流式响应，已自动收流拼接")
                         stream = resp
                         try:
-                            resp = _collect_stream(stream, should_cancel=should_cancel)
+                            resp = _collect_stream(stream, should_cancel=should_cancel,
+                                                   on_first_token=self._on_request_status)
                         finally:
                             close = getattr(stream, "close", None)
                             if close is not None:
                                 close()
+                    elif self._on_request_status is not None:
+                        self._on_request_status("responding")
             except Exception as exc:
                 if should_cancel is not None and should_cancel():
                     raise OperationCancelled("用户已停止模型请求") from exc
@@ -387,6 +401,8 @@ class LLMClient:
 
         try:
             with self._request_slot(should_cancel):
+                if self._on_request_status is not None:
+                    self._on_request_status("waiting_first_token")
                 _log_request(stream=True, **kwargs)
                 t0 = time.monotonic()
                 client = self._get_client()
@@ -400,6 +416,7 @@ class LLMClient:
                     try:
                         resp = _collect_stream(
                             stream,
+                            on_first_token=self._on_request_status,
                             on_delta=_track if on_delta else None,
                             on_tick=on_tick,
                             on_reasoning=on_reasoning,

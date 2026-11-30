@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from umeko import __version__
-from umeko.host.identities import SCOPES
+from umeko.host.identities import A2A_SSE_KEEPALIVE, SCOPES
 
 from umeko.config import Settings, normalize_base_path
 from umeko.host.service import AgentService
@@ -180,7 +180,13 @@ class _ServiceAccountPatch(BaseModel):
 
 
 class _ServiceAccessIn(BaseModel):
+    auth_mode: Literal["required", "anonymous"] | None = None
+    a2a_sse_keepalive: StrictBool | None = None
+
+
+class _ServiceAccessView(BaseModel):
     auth_mode: Literal["required", "anonymous"]
+    a2a_sse_keepalive: bool
 
 
 class _AgentIn(BaseModel):
@@ -269,13 +275,20 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
         return {"accounts": service.identity_store.list(), "scopes": sorted(SCOPES),
                 "auth_mode": service.identity_store.auth_mode()}
 
-    @app.get("/admin/v1/service-access", tags=["service access"])
+    @app.get("/admin/v1/service-access", response_model=_ServiceAccessView, tags=["service access"])
     def service_access() -> dict:
-        return {"auth_mode": service.identity_store.auth_mode()}
+        return {"auth_mode": service.identity_store.auth_mode(),
+                "a2a_sse_keepalive": store.config().get(A2A_SSE_KEEPALIVE) != "false"}
 
-    @app.put("/admin/v1/service-access", tags=["service access"])
+    @app.put("/admin/v1/service-access", response_model=_ServiceAccessView, tags=["service access"])
     def update_service_access(payload: _ServiceAccessIn) -> dict:
-        service.identity_store.set_auth_mode(payload.auth_mode)
+        updates = {}
+        if payload.auth_mode is not None:
+            updates["SERVICE_AUTH_MODE"] = payload.auth_mode
+        if payload.a2a_sse_keepalive is not None:
+            updates[A2A_SSE_KEEPALIVE] = str(payload.a2a_sse_keepalive).lower()
+        if updates:
+            store.set_config(updates)
         return service_access()
 
     def agent_public_base(slug: str) -> str:

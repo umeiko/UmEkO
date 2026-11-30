@@ -93,6 +93,8 @@ asyncio.run(main())
 
 `SendStreamingMessage` 先给出初始 Task，再返回回复增量、最终产物和终态。Task 的 `metadata.workspaceUrl` / `workspaceHint` 保留可用工作台链接和接续提示；完成后的 `status.message` 直接返回正文，不再附加工作台链接。最终流式状态采用同样规则。
 
+发送流式消息和 `SubscribeToTask` 都会推送等待首 Token、工具调用等进度。查看 `statusUpdate.status.message`，客户端也可通过 `statusUpdate.metadata.umekoProgress` 区分进度类型。流持续空闲约 15 秒时默认发送 `<running>`，类型为 `heartbeat`。管理员可在「服务接入」调整 A2A 流式保活，新建的流使用保存后的设置。网关须允许 SSE 持续转发；有整条请求时限时使用下文的轮询方式。
+
 非流式长任务建议 `returnImmediately=true`，否则请求会等待执行结束，可能先遇到客户端或代理超时。`GetTask` 查询、`SubscribeToTask` 订阅活跃任务、`CancelTask` 请求取消。`ListTasks` 不支持；保存本次 Task ID。
 
 `messageId` 非空且最多 150 字符，默认用于幂等。`contextId` 只对自己已有的任务分组，不继承模型记忆。不能向已有 Task 追加输入，也没有 INPUT_REQUIRED 工作流；多轮处理使用[临时工作台](workspace.md)。

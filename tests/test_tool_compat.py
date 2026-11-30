@@ -51,6 +51,29 @@ def sdk_factory():
         client.close()
 
 
+def test_model_request_reports_first_token_after_role_chunk(sdk_factory, monkeypatch):
+    seen = []
+    client = LLMClient(ModelConfig("fixture", "fixture-only", "https://unused.invalid"),
+                       on_request_status=seen.append)
+
+    class Chunks(httpx.SyncByteStream):
+        def __iter__(self):
+            common = {"id": "fixture", "object": "chat.completion.chunk", "created": 0, "model": "fixture"}
+            for delta in ({"role": "assistant"}, {"content": "hello"}, {"content": " world"}):
+                chunk = {**common, "choices": [{"index": 0, "delta": delta}]}
+                yield ("data: " + json.dumps(chunk) + "\n\n").encode()
+                if "role" in delta:
+                    assert seen == ["waiting_first_token"]
+            yield b"data: [DONE]\n\n"
+
+    sdk = sdk_factory(lambda request: httpx.Response(200, stream=Chunks(), headers={
+        "Content-Type": "text/event-stream",
+    }))
+    monkeypatch.setattr(client, "_get_client", lambda: sdk)
+    assert client.chat_stream(MESSAGES, seen.append) == "hello world"
+    assert seen == ["waiting_first_token", "responding", "hello", " world"]
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 def test_400_adaptation_is_per_request_and_preserves_tool_loop(sdk_factory, monkeypatch, streaming):
     client = LLMClient(ModelConfig("fixture", "fixture-only", "https://unused.invalid", max_concurrent_requests=1))

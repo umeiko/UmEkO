@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 # ---- 引擎事件（L1：UmekoAgent 产生，data 随类型而定） ----
 ASSISTANT_DELTA = "assistant.delta"    # {text} 助手正文流式增量
 REASONING_DELTA = "reasoning.delta"    # {text} 思考流增量（reasoning_content）
+MODEL_STATUS = "model.status"          # {phase} 模型排队、等待首 Token 或已开始回复
 TOOL_TICK = "tool.tick"                # {text} 工具参数流式增量（token 估算用）
 TOOL_STARTED = "tool.started"          # {name, arguments}
 TOOL_COMPLETED = "tool.completed"      # {name, result}

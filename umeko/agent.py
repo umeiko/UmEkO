@@ -97,7 +97,8 @@ class UmekoAgent:
             allowed_tools = frozenset(canonical_tool_name(name) for name in allowed_tools)
         self._settings = settings
         self._session = session
-        self._llm = LLMClient(settings.text_model)
+        self._llm = LLMClient(settings.text_model, on_request_status=(
+            lambda phase: self._emit(ev.MODEL_STATUS, phase=phase)) if on_event is not None else None)
         self._vision = settings.text_model_vision
         self._pending = _PendingImages(self._vision)
         # 统一事件协议回调：需在 FileSubAgent 装配（下方 _fanout_subagent）之前就位

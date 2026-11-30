@@ -56,6 +56,8 @@ GET `/admin/v1/skill-library` 查看文件树，GET `/admin/v1/default-skills` �
 
 机器鉴权 GET/PUT `/admin/v1/service-access`，required 是服务凭据，anonymous 是共享免鉴权身份；改成匿名也不会免除管理员身份检查。按用户要求保留当前模式，不为方便测试自行改成匿名。
 
+同一接口可读取或设置布尔字段 `a2a_sse_keepalive`，默认开启。空闲的新 A2A 流约每 15 秒发送 `<running>`。只调整保活时，PUT 请求体只传此字段即可。关闭后实际进度仍然发送。
+
 创建/轮换服务凭据只有一次返回 Token，使用 `--secrets-output <调用者指定的新文件>` 留存；文件须放在受限目录。机器凭据不同于管理员密码，也不同于上游模型 Key，不向服务对象发放 Provider Key。
 
 ## 5. 发布与排查

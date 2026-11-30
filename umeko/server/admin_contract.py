@@ -19,8 +19,12 @@ OPERATIONS = {
     "sql_diagnostics_catalog": ("SQL 诊断目录", "返回数据库后端、行数上限、可读字段及允许写入的表。"),
     "execute_diagnostic_sql": ("执行诊断 SQL", "以 SQL 和有序 params 提交单条单表 SELECT、INSERT、UPDATE 或 DELETE，值使用 ?。仅会话消息和工具调用历史可写，UPDATE 和 DELETE 要有 WHERE。成功写入后提交事务，超过行数上限或违反约束则回滚。"),
     "service_accounts": ("服务账号列表", "返回账号、权限选项与接入方式；不返回已有账号的原始凭据。"),
-    "service_access": ("读取机器接入方式", "读取凭据鉴权或共享匿名模式。此设置不改变管理员 API 鉴权。"),
-    "update_service_access": ("设置机器接入方式", "required 为凭据鉴权，anonymous 为共享免鉴权；匿名调用不按 IP 隔离身份。管理 API 始终需要管理员。"),
+    "service_access": ("读取机器接入方式", "读取凭据鉴权或共享匿名模式，以及默认开启的 A2A SSE 保活设置。"),
+    "update_service_access": (
+        "设置机器接入方式",
+        "auth_mode 可选 required 或 anonymous。a2a_sse_keepalive 控制新 A2A 流的 15 秒空闲保活，"
+        "关闭后仍发送实际进度。仅更新提供的字段，管理 API 始终需要管理员。",
+    ),
     "agents": ("智能体目录与配置选项", "返回智能体、可选模型和技能目录；endpoints 指向用户服务，不是管理服务。"),
     "create_agent": ("创建智能体", "设置介绍、工作指引、默认主模型/视觉模型与技能范围；成功返回带 id 和 endpoints 的完整记录。"),
     "update_agent": ("更新智能体", "按完整表单更新；先读取原记录，仅改目标字段再提交。访问路径 slug 不可改，修改对新任务生效。"),

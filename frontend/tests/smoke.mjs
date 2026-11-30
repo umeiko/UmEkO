@@ -1191,6 +1191,27 @@ try {
       );
       const adminCookie = (await context.cookies()).find((c) => c.name === 'umeko_admin');
       assert.equal(adminCookie.path, adminPrefix || '/');
+      const accessUrl = adminBase + '/admin/v1/service-access';
+      const keepalive = page.locator('#a2a-sse-keepalive');
+      await page.getByRole('button', { name: '保存接入方式', exact: true }).waitFor();
+      assert.equal(await keepalive.isChecked(), true);
+      await keepalive.uncheck();
+      const savedAccess = page.waitForResponse(
+        (r) => r.url() === accessUrl && r.request().method() === 'PUT',
+      );
+      await page.getByRole('button', { name: '保存接入方式', exact: true }).click();
+      const accessResponse = await savedAccess;
+      assert.equal(accessResponse.status(), 200);
+      assert.equal((await accessResponse.json()).a2a_sse_keepalive, false);
+      const loadedAccess = page.waitForResponse(
+        (r) => r.url() === accessUrl && r.request().method() === 'GET',
+      );
+      await page.reload();
+      assert.equal((await (await loadedAccess).json()).a2a_sse_keepalive, false);
+      await page.waitForFunction(
+        () => document.querySelector('#a2a-sse-keepalive')?.checked === false,
+      );
+      if (process.env.UMEKO_UI_FOCUS === 'a2a-keepalive') continue;
       await checkAdminAutomation(page, context, adminBase, publicBase, state, { loggedIn: true });
       if (process.env.UMEKO_UI_FOCUS === 'admin-automation') {
         await checkAdminAutomationLayout(page, prefix, screenshot, 'admin-automation-console');

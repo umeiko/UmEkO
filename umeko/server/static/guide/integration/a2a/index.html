@@ -1350,6 +1350,7 @@
 <p>上传文件时在 parts 中增加 <code>a2a.Part(raw=文件字节, filename="input.png", media_type="image/png")</code>。JSON 与 SDK 字段名不同，优先按客户端版本使用实际 schema，不混用旧版嵌套文件结构。</p>
 <h2 id="_2">流式与返回<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <p><code>SendStreamingMessage</code> 先给出初始 Task，再返回回复增量、最终产物和终态。Task 的 <code>metadata.workspaceUrl</code> / <code>workspaceHint</code> 保留可用工作台链接和接续提示；完成后的 <code>status.message</code> 直接返回正文，不再附加工作台链接。最终流式状态采用同样规则。</p>
+<p>发送流式消息和 <code>SubscribeToTask</code> 都会推送等待首 Token、工具调用等进度。查看 <code>statusUpdate.status.message</code>，客户端也可通过 <code>statusUpdate.metadata.umekoProgress</code> 区分进度类型。流持续空闲约 15 秒时默认发送 <code>&lt;running&gt;</code>，类型为 <code>heartbeat</code>。管理员可在「服务接入」调整 A2A 流式保活，新建的流使用保存后的设置。网关须允许 SSE 持续转发；有整条请求时限时使用下文的轮询方式。</p>
 <p>非流式长任务建议 <code>returnImmediately=true</code>，否则请求会等待执行结束，可能先遇到客户端或代理超时。<code>GetTask</code> 查询、<code>SubscribeToTask</code> 订阅活跃任务、<code>CancelTask</code> 请求取消。<code>ListTasks</code> 不支持；保存本次 Task ID。</p>
 <p><code>messageId</code> 非空且最多 150 字符，默认用于幂等。<code>contextId</code> 只对自己已有的任务分组，不继承模型记忆。不能向已有 Task 追加输入，也没有 INPUT_REQUIRED 工作流；多轮处理使用<a href="../workspace/">临时工作台</a>。</p>
 <h2 id="_3">如何直接取得结果<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>

@@ -12,6 +12,8 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from umeko.agent import UmekoAgent
+from umeko.host.identities import A2A_SSE_KEEPALIVE
+from umeko.server import protocols
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
@@ -239,3 +241,64 @@ def test_a2a_subscribe_cancel_and_streamed_body_limits(machine_server):
                 yield b"x" * (16 * 1024 + 1)
             assert (await http.post(base + "/oauth/token", content=large_form())).status_code == 413
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("machine_app", ["", "/team/work"], indirect=True)
+@pytest.mark.parametrize("keepalive", [True, False])
+def test_a2a_progress_and_idle_keepalive(machine_server, monkeypatch, keepalive):
+    base, app, account, _ = machine_server
+    if not keepalive:
+        app.state.store.set_config({A2A_SSE_KEEPALIVE: "false"})
+    monkeypatch.setattr(protocols, "A2A_HEARTBEAT_SECONDS", .3)
+    finish = threading.Event()
+
+    def chat(agent, prompt, images=None):
+        agent._on_event("model.status", {"phase": "waiting_first_token"})
+        agent._on_event("reasoning.delta", {"text": "PRIVATE_REASONING_FIXTURE"})
+        agent._on_event("tool.started", {"name": "list_dir", "arguments": {"path": "PRIVATE_ARGUMENT_FIXTURE"}})
+        if not finish.wait(timeout=8):
+            raise RuntimeError("stream did not release fixture")
+        agent._skills["submit_results"].handler(text="fixture answer", files=[])
+        return "fixture answer"
+
+    monkeypatch.setattr(UmekoAgent, "chat", chat)
+
+    async def check():
+        headers = {"Authorization": "Bearer " + account["token"], "A2A-Version": "1.0"}
+        async with httpx.AsyncClient(headers=headers, trust_env=False, timeout=10) as http:
+            client = await ClientFactory(ClientConfig(httpx_client=http, streaming=True)).create_from_url(base)
+            request = a2a.SendMessageRequest(message=a2a.Message(
+                message_id="progress-fixture", role=a2a.Role.ROLE_USER, parts=[a2a.Part(text="inspect fixture")],
+            ))
+            stream = client.send_message(request)
+            initial = await anext(stream)
+            assert initial.HasField("task")
+            statuses = {}
+            timer = None
+            async for event in stream:
+                assert "PRIVATE_REASONING_FIXTURE" not in str(event) and "PRIVATE_ARGUMENT_FIXTURE" not in str(event)
+                if event.HasField("status_update"):
+                    update = event.status_update
+                    kind = MessageToDict(update.metadata).get("umekoProgress")
+                    if kind:
+                        statuses.setdefault(kind, []).append(update.status.message.parts[0].text)
+                    if kind == "tool.started" and not keepalive:
+                        timer = asyncio.get_running_loop().call_later(.9, finish.set)
+                    if kind == "heartbeat" and len(statuses[kind]) == 2:
+                        finish.set()
+                    if update.status.state == a2a.TaskState.TASK_STATE_COMPLETED:
+                        assert update.status.message.parts[0].text == "fixture answer"
+            if timer is not None:
+                timer.cancel()
+            assert statuses["model.waiting_first_token"] == ["正在等待首 Token"]
+            assert statuses["tool.started"] == ["正在调用工具：list_dir"]
+            beats = statuses.get("heartbeat", [])
+            assert (len(beats) >= 2 and set(beats) == {"<running>"}) if keepalive else not beats
+            task = await client.get_task(a2a.GetTaskRequest(id=initial.task.id))
+            assert task.status.state == a2a.TaskState.TASK_STATE_COMPLETED
+            assert task.artifacts[0].parts[0].text == "fixture answer"
+
+    try:
+        asyncio.run(check())
+    finally:
+        finish.set()

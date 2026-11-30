@@ -115,10 +115,16 @@ def test_access_mode_admin_controls_shared_identity_and_ip_log(machine_client):
     with TestClient(admin_app) as admin:
         assert admin.put("/admin/v1/service-access", json={"auth_mode": "anonymous"}).status_code == 401
         admin.cookies.set("umeko_admin", store.issue_token(admin_user["id"]))
-        assert admin.get("/admin/v1/service-access").json()["auth_mode"] == "required"
+        access_url = "/admin/v1/service-access"
+        assert admin.get(access_url).json() == {"auth_mode": "required", "a2a_sse_keepalive": True}
+        assert admin.put(access_url, json={"a2a_sse_keepalive": "false"}).status_code == 422
+        assert admin.put(access_url, json={"a2a_sse_keepalive": False}).json() == {
+            "auth_mode": "required", "a2a_sse_keepalive": False,
+        }
         assert client.post("/agent/fixture/v1/tasks", json={"prompt": "anonymous"}).status_code == 401
         assert admin.put("/admin/v1/service-access", json={"auth_mode": "invalid"}).status_code == 422
         assert admin.put("/admin/v1/service-access", json={"auth_mode": "anonymous"}).status_code == 200
+        assert admin.get(access_url).json() == {"auth_mode": "anonymous", "a2a_sse_keepalive": False}
         assert IdentityStore(store).auth_mode() == "anonymous"
         assert not client.get("/agent/fixture/.well-known/agent-card.json").json().get("securityRequirements")
         first_ip = TestClient(app, base_url="http://127.0.0.1", client=("192.0.2.7", 5000))

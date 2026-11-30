@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from uuid import uuid4
 from urllib.parse import urlsplit
 from typing import Annotated, Any
 from fastapi import Request
@@ -26,10 +27,52 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from umeko import __version__
+from umeko.host.identities import A2A_SSE_KEEPALIVE, now
 from umeko.host.obs_checkpoints import CheckpointError
 from umeko.host.tasks import TERMINAL
 from umeko.host.task_input import MAX_MESSAGE_PARTS, MAX_PROMPT_CHARS, TaskInputError
 from umeko.server.task_api import TaskFileInput, caller_ip, public_base, task_view
+
+A2A_HEARTBEAT_SECONDS = 15.0
+_MODEL_PROGRESS = {
+    "queued": "正在等待模型并发额度",
+    "waiting_first_token": "正在等待首 Token",
+    "responding": "模型已开始响应",
+}
+_TOOL_PROGRESS = {
+    "tool.started": "正在调用工具",
+    "tool.completed": "工具调用完成",
+    "subagent.tool.started": "子智能体正在调用工具",
+    "subagent.tool.completed": "子智能体工具调用完成",
+}
+
+
+def _a2a_progress(event):
+    kind, data = event["type"], event["data"]
+    text = None
+    if kind == "model.status":
+        text = _MODEL_PROGRESS.get(data.get("phase"))
+        kind = f"model.{data.get('phase')}"
+    elif kind in _TOOL_PROGRESS:
+        text = _TOOL_PROGRESS[kind]
+        name = data.get("name")
+        if isinstance(name, str) and len(name) <= 80 and name.isascii() and name.isidentifier():
+            text = f"{text}：{name}"
+    elif kind == "progress.updated":
+        text = "智能体已更新任务进度"
+    return kind, text
+
+
+def _a2a_status(record, state, kind, text):
+    status = a2a.TaskStatus(state=STATES[state], message=a2a.Message(
+        message_id=uuid4().hex, task_id=record["id"], context_id=record["context_id"],
+        role=a2a.Role.ROLE_AGENT, parts=[a2a.Part(text=text)],
+    ))
+    status.timestamp.FromJsonString(now())
+    update = a2a.TaskStatusUpdateEvent(task_id=record["id"], context_id=record["context_id"], status=status)
+    update.metadata["umekoProgress"] = kind
+    return update
+
 
 def _mcp_call(fn, *args, **kwargs):
     try:
@@ -346,30 +389,62 @@ class A2AHandler(RequestHandler):
     async def on_list_tasks(self, params, context):
         raise UnsupportedOperationError("不提供任务列表，请使用提交时返回的任务 ID 调用 GetTask")
 
+    def _stream_poll(self, context, task_id, cursor):
+        record = self._get(context, task_id)
+        return record, self.tasks.events(context.state["principal"], task_id, cursor)
+
     async def _stream(self, record, context):
-        yield self._task(record, context.state["base"])
+        base = context.state["base"]
+        settings = await asyncio.to_thread(self.tasks.store.config)
+        keepalive = settings.get(A2A_SSE_KEEPALIVE) != "false"
+        yield await asyncio.to_thread(self._task, record, base)
         cursor, emitted, state = 0, False, record["status"]
+        loop = asyncio.get_running_loop()
+        last_sent = loop.time()
         while True:
-            record = self._get(context, record["id"])
-            for event in self.tasks.events(context.state["principal"], record["id"], cursor):
+            poll = asyncio.create_task(asyncio.to_thread(self._stream_poll, context, record["id"], cursor))
+            try:
+                if keepalive and state not in TERMINAL:
+                    while not poll.done():
+                        timeout = max(0, A2A_HEARTBEAT_SECONDS - (loop.time() - last_sent))
+                        done, _ = await asyncio.wait({poll}, timeout=timeout)
+                        if not done:
+                            yield _a2a_status(record, state, "heartbeat", "<running>")
+                            last_sent = loop.time()
+                record, events = await poll
+            finally:
+                poll.cancel()
+                await asyncio.gather(poll, return_exceptions=True)
+            if state != record["status"] and record["status"] not in TERMINAL:
+                state = record["status"]
+                current = self._task(record, base, 0, False)
+                yield a2a.TaskStatusUpdateEvent(task_id=record["id"], context_id=record["context_id"],
+                                                status=current.status)
+                last_sent = loop.time()
+            for event in events:
                 cursor = event["id"]
                 if event["type"] == "assistant.delta" and event["data"].get("text"):
                     yield a2a.TaskArtifactUpdateEvent(task_id=record["id"], context_id=record["context_id"],
                         artifact=a2a.Artifact(artifact_id="response", name="Agent response", parts=[a2a.Part(text=event["data"]["text"])]),
                         append=emitted, last_chunk=False)
                     emitted = True
+                    last_sent = loop.time()
+                elif record["status"] not in TERMINAL:
+                    kind, text = _a2a_progress(event)
+                    if text:
+                        yield _a2a_status(record, state, kind, text)
+                        last_sent = loop.time()
             if record["status"] in TERMINAL:
                 # Replace accumulated partial text with the authoritative final reply.
-                final = self._task(record, context.state["base"])
+                final = await asyncio.to_thread(self._task, record, base)
                 for artifact in final.artifacts:
                     yield a2a.TaskArtifactUpdateEvent(task_id=record["id"], context_id=record["context_id"],
                                                      artifact=artifact, append=False, last_chunk=True)
                 yield a2a.TaskStatusUpdateEvent(task_id=record["id"], context_id=record["context_id"], status=final.status)
                 return
-            if state != record["status"]:
-                state = record["status"]
-                yield a2a.TaskStatusUpdateEvent(task_id=record["id"], context_id=record["context_id"],
-                                                status=self._task(record, context.state["base"], 0, False).status)
+            if keepalive and loop.time() - last_sent >= A2A_HEARTBEAT_SECONDS:
+                yield _a2a_status(record, state, "heartbeat", "<running>")
+                last_sent = loop.time()
             await asyncio.sleep(0.2)
 
     async def on_message_send_stream(self, params, context):
