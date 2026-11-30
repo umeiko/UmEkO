@@ -291,9 +291,9 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
             store.set_config(updates)
         return service_access()
 
-    def agent_public_base(slug: str) -> str:
+    def agent_public_base(agent_slug: str) -> str:
         base = settings.public_url or public_url or ("http://127.0.0.1:8000" + settings.base_path)
-        return base + "/agent/" + slug
+        return base + "/agent/" + agent_slug
 
     def agent_view(definition):
         base = agent_public_base(definition["slug"])

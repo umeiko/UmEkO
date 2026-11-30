@@ -112,7 +112,10 @@ def running_admin(app, prefix):
         if server.started:
             break
         time.sleep(.01)
-    assert server.started
+    if not server.started:
+        server.should_exit = True
+        thread.join(5)
+        raise RuntimeError("Test administrator server failed to start")
 
     class Gateway(BaseHTTPRequestHandler):
         def do_request(self):

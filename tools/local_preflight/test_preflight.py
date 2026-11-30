@@ -157,6 +157,32 @@ class PreflightTest(unittest.TestCase):
         report = self.run_scan(1, "--exclude-skill-sources")
         self.assertEqual(["umeko/skills/runtime.py"], [item["path"] for item in report["findings"]])
 
+    def test_new_only_detects_changed_behavior_at_an_unchanged_signature(self):
+        previous = 'print("existing")\n\nclass Probe:\n    def value(self):\n        return self.result\n' + "\n" * 1001
+        self.source("probe.py", previous)
+        self.git("add", ".")
+        self.git("commit", "-qm", "baseline")
+        self.source("probe.py", "# line numbers shifted\n" + previous.replace("return self.result", "return 1"))
+        report = self.run_scan(1, "--base", "main", "--new-only", "--fail-on", "warning")
+        self.assertEqual([("Q07", 5)], [(item["rule"], item["line"]) for item in report["findings"]])
+
+    def test_new_only_preserves_renames_and_flags_new_assertion_scope(self):
+        self.source("tests/test_sample.py", 'print("existing")\n\ndef test_value(value):\n    assert value\n')
+        self.git("add", ".")
+        self.git("commit", "-qm", "baseline")
+        self.git("mv", "tests/test_sample.py", "sample.py")
+        report = self.run_scan(1, "--base", "main", "--new-only")
+        self.assertEqual([("Q16", "sample.py")], [(item["rule"], item["path"]) for item in report["findings"]])
+
+    def test_fixture_startup_assert_and_unused_local(self):
+        self.source("tests/test_fixture.py", (
+            "def running_server(server):\n    unused = 1\n    assert server.started\n"
+            "\ndef test_started(server):\n    assert server.started\n"
+        ))
+        self.git("add", ".")
+        report = self.run_scan(1)
+        self.assertEqual([("Q15", 2), ("Q16", 3)], [(item["rule"], item["line"]) for item in report["findings"]])
+
     def test_thresholds_and_syntax_errors(self):
         self.source("format.py", "#" * 121)
         self.source("broken.py", "def bad(\n")

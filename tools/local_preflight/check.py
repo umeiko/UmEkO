@@ -6,11 +6,13 @@ import ast
 import builtins
 from collections import Counter
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import tokenize
 
 RULES = {
@@ -28,7 +30,7 @@ RULES = {
     "Q12": ("warning", "Review imports guarded by try for partially initialized bindings."),
     "Q13": ("warning", "Chain the new exception explicitly."),
     "Q14": ("warning", "Avoid shadowing a Python builtin or the legacy name file."),
-    "Q15": ("warning", "Remove unused imports or declare an intentional re-export."),
+    "Q15": ("warning", "Remove unused imports and local assignments or declare an intentional re-export."),
     "Q16": ("warning", "Use an explicit exception for runtime checks."),
     "Q17": ("convention", "Keep physical lines at or below 120 characters."),
     "Q18": ("convention", "Keep Python modules at or below 1000 physical lines."),
@@ -39,7 +41,7 @@ SKILL_SOURCE_PREFIXES = (
 )
 RUFF_RULES = {
     "PLR6301": "Q07", "B023": "Q08", "B904": "Q13",
-    "A001": "Q14", "A002": "Q14", "A004": "Q14", "A006": "Q14", "F401": "Q15",
+    "A001": "Q14", "A002": "Q14", "A004": "Q14", "A006": "Q14", "F401": "Q15", "F841": "Q15",
 }
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -97,6 +99,7 @@ class Audit(ast.NodeVisitor):
         self.findings = set()
         self.protected_try = False
         self.function_depth = 0
+        self.in_test_case = False
         self.module_imports = dict(
             item for statement in tree.body for node in walk_scope(statement) for item in imports(node)
         )
@@ -196,6 +199,8 @@ class Audit(ast.NodeVisitor):
         if sum(isinstance(child, ast.Return) for child in statements) >= 3:
             self.add("Q09", node)
         old_try, old_aliases, old_floats = self.protected_try, self.aliases, self.float_names
+        old_test_case = self.in_test_case
+        self.in_test_case = self.in_test_case or node.name.startswith("test_")
         self.protected_try = False
         self.function_depth += 1
         params = (
@@ -215,6 +220,7 @@ class Audit(ast.NodeVisitor):
         for statement in node.body:
             self.visit(statement)
         self.function_depth -= 1
+        self.in_test_case = old_test_case
         self.protected_try, self.aliases, self.float_names = old_try, old_aliases, old_floats
 
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -233,7 +239,8 @@ class Audit(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Assert(self, node):
-        if not self.test:
+        startup_guard = (not self.in_test_case and isinstance(node.test, ast.Attribute) and node.test.attr == "started")
+        if not self.test or startup_guard:
             self.add("Q16", node)
         self.generic_visit(node)
 
@@ -294,13 +301,16 @@ def git(root, *args):
     return subprocess.check_output(["git", *args], cwd=root)
 
 
-def collect_paths(root, base, paths):
-    if base is None:
+def baseline_commit(root, base):
+    ref = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
+    return git(root, "merge-base", ref, "HEAD").decode().strip()
+
+
+def collect_paths(root, baseline, paths):
+    if baseline is None:
         output = git(root, "ls-files", "-z", "--", "*.py")
     else:
-        ref = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
-        merge_base = git(root, "merge-base", ref, "HEAD").decode().strip()
-        output = git(root, "diff", "--no-ext-diff", "--name-only", "-z", "--diff-filter=ACMRT", merge_base,
+        output = git(root, "diff", "--no-ext-diff", "--name-only", "-z", "--diff-filter=ACMRT", baseline,
                      "--", "*.py")
     inventory = {name.decode("utf-8", "surrogateescape") for name in output.split(b"\0") if name}
     if paths:
@@ -340,6 +350,57 @@ def audit_ruff(root, paths):
     return findings
 
 
+def audit_paths(root, paths):
+    findings = audit_ruff(root, paths)
+    for path in paths:
+        try:
+            findings.update(audit_file(root, path))
+        except (SyntaxError, UnicodeError):
+            findings.add(Finding(path, 1, 1, "PARSE"))
+    return findings
+
+
+def baseline_paths(root, baseline, paths):
+    renamed = git(root, "diff", "--no-ext-diff", "--find-renames", "--name-status", "--diff-filter=R", "-z",
+                  baseline, "--", "*.py").decode("utf-8", "surrogateescape").split("\0")[:-1]
+    originals = {new: old for _, old, new in zip(renamed[::3], renamed[1::3], renamed[2::3])}
+    files = set()
+    for entry in git(root, "ls-tree", "-r", "-z", baseline).split(b"\0"):
+        header, _, name = entry.partition(b"\t")
+        if header.startswith((b"100644 blob ", b"100755 blob ")):
+            files.add(name.decode("utf-8", "surrogateescape"))
+    return {path: originals.get(path, path) for path in paths if originals.get(path, path) in files}
+
+
+def identical_lines(previous, current):
+    try:
+        with tokenize.open(previous) as old, tokenize.open(current) as new:
+            blocks = SequenceMatcher(None, old.read().splitlines(), new.read().splitlines(), autojunk=False)
+    except (SyntaxError, UnicodeError):
+        return {}
+    return {old + offset + 1: new + offset + 1 for old, new, size in blocks.get_matching_blocks()
+            for offset in range(size)}
+
+
+def inherited_findings(root, baseline, paths):
+    previous_paths = baseline_paths(root, baseline, paths)
+    destinations = {old: new for new, old in previous_paths.items()}
+    mapped_lines = {}
+    with TemporaryDirectory(prefix="python-preflight-base-") as directory:
+        previous = Path(directory).resolve()
+        for path, old_path in previous_paths.items():
+            target = previous / old_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(git(root, "cat-file", "blob", f"{baseline}:{old_path}"))
+            mapped_lines[old_path] = identical_lines(target, root / path)
+        return {
+            Finding(destinations[item.path], item.line if item.rule == "Q18" else mapped_lines[item.path][item.line],
+                    item.column, item.rule)
+            for item in audit_paths(previous, sorted(destinations))
+            if item.rule == "Q18" or item.line in mapped_lines[item.path]
+        }
+
+
 def emit(output, findings, file_count, output_format):
     totals = dict.fromkeys(("error", "warning", "convention"), 0)
     totals.update(Counter(RULES[finding.rule][0] for finding in findings))
@@ -357,23 +418,24 @@ def emit(output, findings, file_count, output_format):
 def main():
     parser = argparse.ArgumentParser(description="Local Python preflight for a Git working tree.")
     parser.add_argument("--base", help="scan tracked files changed since the merge base of this ref")
+    parser.add_argument("--new-only", action="store_true", help="exclude findings already present on the baseline")
     parser.add_argument("--exclude-skill-sources", action="store_true",
                         help="skip packaged Skill sources, but not the UmEkO Skill runtime")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--fail-on", choices=("all", "warning", "error", "never"), default="all")
     parser.add_argument("paths", nargs="*", help="repository-relative tracked Python files or directories")
     options = parser.parse_args()
+    if options.new_only and not options.base:
+        parser.error("--new-only requires --base")
     root = Path(__file__).resolve().parents[2]
     try:
-        paths = collect_paths(root, options.base, options.paths)
+        baseline = baseline_commit(root, options.base) if options.base else None
+        paths = collect_paths(root, baseline, options.paths)
         if options.exclude_skill_sources:
             paths = [path for path in paths if not path.startswith(SKILL_SOURCE_PREFIXES)]
-        findings = audit_ruff(root, paths)
-        for path in paths:
-            try:
-                findings.update(audit_file(root, path))
-            except (SyntaxError, UnicodeError):
-                findings.add(Finding(path, 1, 1, "PARSE"))
+        findings = audit_paths(root, paths)
+        if options.new_only:
+            findings.difference_update(inherited_findings(root, baseline, paths))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.stderr.write(f"Preflight setup failed: {exc}\n")
         return 2

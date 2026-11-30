@@ -12,6 +12,28 @@ permissions:
   contents: write
 
 jobs:
+  codecheck:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install preflight dependency
+        run: python -m pip install -r tools/local_preflight/requirements.txt
+      - name: Test preflight rules
+        run: python -m unittest discover -s tools/local_preflight -v
+      - name: Reject new Python CodeCheck findings
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python tools/local_preflight/check.py --base "$BASE_SHA" --new-only --fail-on warning --exclude-skill-sources
+
   test:
     runs-on: ubuntu-latest
     services:

@@ -956,8 +956,6 @@ class AgentService:
         复制的是"当前上下文可见"的内容（与清空/压缩语义一致：context_cutoff 之前的
         消息不复制，summary 保留）。原会话保持不动。
         """
-        import uuid
-
         source = self.get_session(session_id)  # 不存在会抛 KeyError
         if source.user_id != user_id:
             raise KeyError(session_id)
