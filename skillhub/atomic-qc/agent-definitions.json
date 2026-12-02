@@ -1,0 +1,134 @@
+[
+  {
+    "slug": "qc-architecture-description",
+    "name": "原理图与架构图图文一致性",
+    "description": "只核对原理图或架构图与配套文字说明的一致性，定位组件、边界、依赖和连接差异。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-architecture-description 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-architecture-description.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-flowchart-steps",
+    "name": "流程图与操作步骤检查",
+    "description": "只检查流程图结构是否可执行，以及流程、判断和分支是否与操作步骤一致。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-flowchart-steps 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-flowchart-steps.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-io-description",
+    "name": "输入输出流与说明一致性",
+    "description": "只核对图示或界面中的输入、输出、流向、触发和交接，与文字或参数说明对照。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-io-description 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-io-description.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-network-topology",
+    "name": "组网图与组网描述检查",
+    "description": "只检查网络拓扑的可见结构，并对照组网说明核实设备角色、连线和网络边界。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-network-topology 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-network-topology.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-ui-actual",
+    "name": "截图与实际界面一致性",
+    "description": "只将待审截图与同版本、同角色、同设置的实际界面证据比较。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-ui-actual 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-ui-actual.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-ui-wording",
+    "name": "手册界面词与截图一致性",
+    "description": "只逐字比对手册中的界面名词和截图可见用语，包括菜单、按钮、字段、页签和单位。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-ui-wording 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-ui-wording.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-ui-details",
+    "name": "界面默认值、帮助和风险提示",
+    "description": "只核对界面帮助标记、默认值、必选星号和高危提示与手册或参数表是否一致。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-ui-details 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-ui-details.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-ui-sensitive",
+    "name": "界面截图敏感信息检查",
+    "description": "只检查截图可见的敏感信息和脱敏缺口，输出类型与遮盖位置，不回显完整敏感值。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-ui-sensitive 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-ui-sensitive.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-ui-procedure",
+    "name": "截图与操作步骤一致性",
+    "description": "只判断截图是否对应手册指定操作阶段，并核对当步的动作、控件和可见结果。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-ui-procedure 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-ui-procedure.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-image-clarity",
+    "name": "图片清晰度检查",
+    "description": "只评估图片中文字、图标、细线及关键区域的可读性，并定位模糊、失真或裁切。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-image-clarity 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-image-clarity.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-image-resize",
+    "name": "超大图片检查与缩图",
+    "description": "实测原图尺寸和体积，超限时等比生成缩小副本并交付图片。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-image-resize 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。仅把实际缩图列为产物。",
+    "skill_names": [
+      "qc-image-resize.md"
+    ],
+    "enabled": true
+  },
+  {
+    "slug": "qc-hyperlink-target",
+    "name": "超链接有效性与目标检查",
+    "description": "只核对网址能否访问、是否指向目标资料或章节，以及外部受众能否访问。",
+    "version": "1.0.0",
+    "system_prompt": "只执行 qc-hyperlink-target 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。",
+    "skill_names": [
+      "qc-hyperlink-target.md"
+    ],
+    "enabled": true
+  }
+]
