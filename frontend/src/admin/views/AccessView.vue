@@ -691,7 +691,7 @@ function manageSkills() {
         </div>
       </form>
     </UiModal>
-    <UiModal id="group-models" v-model="groupOpen" :title="tr('批量设置模型')">
+    <UiModal v-if="groupOpen" id="group-models" v-model="groupOpen" :title="tr('批量设置模型')">
       <form class="stack" @submit.prevent="saveGroupModels">
         <p>
           {{
