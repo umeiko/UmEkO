@@ -24,6 +24,7 @@ from umeko.host.identities import SCOPES, now, require_scope
 from umeko.host.file_manifest import ROOTS, _linked, session_root
 from umeko.host.results import validate_result, verify_result_files
 from umeko.host.replicas import ReplicaLeaseLost
+from umeko.host.task_cleanup import cleanup_policy, purge_expired_tasks, reclaim_workspaces
 from umeko.host.task_input import TaskInputError, validate_prompt
 
 TERMINAL = frozenset({"completed", "failed", "cancelled"})
@@ -144,7 +145,7 @@ class TaskService:
                 db.execute("UPDATE service_tasks SET workspace_token=? WHERE id=?", (secrets.token_urlsafe(32), row["id"]))
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_workspace_token ON service_tasks(workspace_token)")
             db.execute("UPDATE service_tasks SET workspace_expires_at=? WHERE workspace_expires_at IS NULL "
-                       "AND status IN ('completed','failed','cancelled')", (self.workspace_expiry(False),))
+                       "AND status IN ('completed','failed','cancelled')", (self.workspace_expiry(False, db),))
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_request_key ON service_tasks(user_id,agent_id,request_key)")
         if self.replicas:
             self.service.run_manager.on_finish = self._extend_workspace_on_run_end
@@ -174,7 +175,7 @@ class TaskService:
         for row in db.execute(f"SELECT id FROM service_tasks WHERE {condition}").fetchall():
             db.execute("UPDATE service_tasks SET status='failed',error=?,completed_at=?,updated_at=?,expires_at=?, "
                        "workspace_expires_at=? WHERE id=?",
-                       (error, now(), now(), expiry(self.settings), self.workspace_expiry(False), row["id"]))
+                       (error, now(), now(), expiry(self.settings), self.workspace_expiry(False, db), row["id"]))
             self._event(db, row["id"], "task.failed", {"error": error})
         if self.replicas:
             cutoff = (datetime.now(timezone.utc) - timedelta(seconds=self.settings.task_retention_seconds)).isoformat()
@@ -320,13 +321,15 @@ class TaskService:
         return result
 
     def _view(self, db, row) -> dict:
+        evicted = bool(row["workspace_evicted_at"])
         return {**{key: row[key] for key in ("id", "agent_id", "context_id", "source", "status", "created_at", "updated_at",
                                            "completed_at", "expires_at", "reply", "error")},
                 "expires_at": row["expires_at"] if row["status"] in TERMINAL else None,
-                "workspace_token": row["workspace_token"],
+                "workspace_token": None if evicted else row["workspace_token"],
                 "workspace_expires_at": row["workspace_expires_at"],
                 "workspace_state": "expired" if self._workspace_expired(row) else "available",
-                "artifacts": [dict(a) for a in db.execute("SELECT id,name,media_type,size FROM service_task_artifacts WHERE task_id=?", (row["id"],))]}
+                "artifacts": [] if evicted else [dict(a) for a in db.execute(
+                    "SELECT id,name,media_type,size FROM service_task_artifacts WHERE task_id=?", (row["id"],))]}
 
     @staticmethod
     def _owned(db, task_id, owner, agent_id=""):
@@ -348,7 +351,8 @@ class TaskService:
             row = self._owned(db, task_id, owner, principal.get("agent_id", ""))
             result = json.loads(row["result_json"]) if row["result_json"] else None
             return {"task_id": task_id, "status": row["status"], "ready": result is not None,
-                    "text": result["text"] if result else None, "files": result["files"] if result else [],
+                    "text": result["text"] if result else None,
+                    "files": result["files"] if result and not row["workspace_evicted_at"] else [],
                     "updated_at": result["updated_at"] if result else None,
                     "error": None if result else row["error"] or ("该历史任务没有结构化结果" if row["status"] == "completed" else None),
                     "workspace_state": "expired" if self._workspace_expired(row) else "available"}
@@ -412,8 +416,13 @@ class TaskService:
                 return None
             return {**dict(row), "snapshot": json.loads(row["input_json"]).get("agent_snapshot") or {}}
 
-    def workspace_expiry(self, opened: bool):
-        seconds = self.settings.tmp_idle_seconds if opened else self.settings.machine_idle_seconds
+    def cleanup_policy(self):
+        with self.store.connect() as db:
+            return cleanup_policy(db, self.settings)
+
+    def workspace_expiry(self, opened: bool, db):
+        policy = cleanup_policy(db, self.settings)
+        seconds = policy["tmp_idle_seconds" if opened else "machine_idle_seconds"]
         return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
 
     def open_workspace(self, token, *, activity=False):
@@ -429,7 +438,7 @@ class TaskService:
                     with self.store.connect() as db:
                         db.execute("UPDATE service_tasks SET workspace_opened_at=COALESCE(workspace_opened_at,?),"
                                    "workspace_last_active_at=?,workspace_expires_at=? WHERE id=?",
-                                   (now(), now(), self.workspace_expiry(True), task["id"]))
+                                   (now(), now(), self.workspace_expiry(True, db), task["id"]))
                     task = self.temporary_workspace(token)
                 return task
 
@@ -450,7 +459,7 @@ class TaskService:
                     raise ValueError("当前 Session 已有任务正在运行")
                 with self.store.connect() as db:
                     db.execute("UPDATE service_tasks SET expires_at=?,workspace_expires_at=?,workspace_last_active_at=? WHERE id=?",
-                               (expiry(self.settings), self.workspace_expiry(True), now(), task["id"]))
+                               (expiry(self.settings), self.workspace_expiry(True, db), now(), task["id"]))
                 # Release previous continuation event buffers; the persisted history remains.
                 for run in list(self.service.runs.values()):
                     if run.session_id == session.id and run.finished:
@@ -467,7 +476,7 @@ class TaskService:
         db.execute("UPDATE service_tasks SET expires_at=?,workspace_expires_at=?,workspace_last_active_at=? "
                    "WHERE session_id=? AND status IN ('completed','failed','cancelled') "
                    "AND (run_id IS NULL OR run_id<>?) AND workspace_evicted_at IS NULL",
-                   (expiry(self.settings), self.workspace_expiry(True), now(), run.session_id, run.id))
+                   (expiry(self.settings), self.workspace_expiry(True, db), now(), run.session_id, run.id))
 
     def workspace_finished(self, session, run):
         with self._lock:
@@ -488,7 +497,7 @@ class TaskService:
                     or task["workspace_evicted_at"] or self.replicas and task["workspace_run_id"] != run.id):
                 return
             db.execute("UPDATE service_tasks SET expires_at=?,workspace_expires_at=?,workspace_last_active_at=? WHERE id=?",
-                       (expiry(self.settings), self.workspace_expiry(True), now(), task_id))
+                       (expiry(self.settings), self.workspace_expiry(True, db), now(), task_id))
             self._event(db, task_id, "workspace.run." + run.status, {"run_id": run.id, "reply": run.reply, "error": run.error})
             if run.status == "completed":
                 self._record_results(db, task_id, session, run)
@@ -748,6 +757,28 @@ class TaskService:
             archive_path.unlink(missing_ok=True)
             raise
 
+    @staticmethod
+    def _eligible_tasks(db, available):
+        # Count running/cancelling tasks across replicas while holding begin_write.
+        # Rank queued tasks per account so one claim cannot oversubscribe a limit.
+        return db.execute("""
+            WITH occupied AS (
+                SELECT user_id, COUNT(*) AS amount FROM service_tasks
+                WHERE status IN ('running','cancelling') GROUP BY user_id
+            ), queued AS (
+                SELECT id,user_id,created_at,ROW_NUMBER() OVER (
+                    PARTITION BY user_id ORDER BY created_at,id
+                ) AS account_position
+                FROM service_tasks WHERE status='queued'
+            )
+            SELECT q.id FROM queued q
+            LEFT JOIN service_accounts a ON a.user_id=q.user_id
+            LEFT JOIN occupied o ON o.user_id=q.user_id
+            WHERE COALESCE(a.max_concurrent_tasks,0)=0
+               OR q.account_position + COALESCE(o.amount,0)<=a.max_concurrent_tasks
+            ORDER BY q.created_at,q.id LIMIT ?
+        """, (available,)).fetchall()
+
     def _schedule(self):
         last_gc = 0.0
         last_recovery = 0.0
@@ -760,7 +791,8 @@ class TaskService:
                     last_recovery = time.monotonic()
                 if time.monotonic() - last_gc > 60:
                     last_gc = time.monotonic()
-                    self.cleanup()
+                    if self.cleanup_policy()["auto_cleanup"]:
+                        self.cleanup()
                 with self._lock:
                     available = self.settings.task_workers - len(self._active)
                 if available:
@@ -779,8 +811,7 @@ class TaskService:
                             ).fetchall()
                             for row in expired:
                                 self._event(db, row["id"], "task.failed", {"error": error})
-                        rows = db.execute("SELECT id FROM service_tasks WHERE status='queued' ORDER BY created_at LIMIT ?",
-                                          (available,)).fetchall()
+                        rows = self._eligible_tasks(db, available)
                         for row in rows:
                             if self.replicas:
                                 db.execute("UPDATE service_tasks SET status='running',updated_at=?,owner_id=? WHERE id=?",
@@ -802,18 +833,20 @@ class TaskService:
     def capture_files(self, task_id):
         from umeko.host.file_manifest import capture, session_root
         with self.store.connect() as db:
-            row = db.execute("SELECT user_id,session_id FROM service_tasks WHERE id=?", (task_id,)).fetchone()
+            row = db.execute("SELECT user_id,session_id FROM service_tasks WHERE id=? "
+                             "AND workspace_evicted_at IS NULL", (task_id,)).fetchone()
         if row is None or not row["session_id"]:
             return
         root = session_root(self.service.data_root, row["user_id"], row["session_id"])
         snapshot = capture(root) if root is not None else None
         if snapshot is not None:
             with self.store.connect() as db:
-                db.execute("UPDATE service_tasks SET file_manifest_json=? WHERE id=?",
+                db.execute("UPDATE service_tasks SET file_manifest_json=? WHERE id=? AND workspace_evicted_at IS NULL",
                            (json.dumps(snapshot, ensure_ascii=False), task_id))
 
     def _execute(self, task_id):
         session, run = None, None
+        captured = False
         try:
             with self.store.connect() as db:
                 db.begin_write()
@@ -881,6 +914,13 @@ class TaskService:
                     checkpoint = self.result_checkpoints.prepare(
                         session.id, expected, {name: session.root / name for name in ROOTS},
                     )
+                # Another replica can reclaim immediately after the terminal status.
+                # Capture the writer's file inventory before making that status visible.
+                try:
+                    self.capture_files(task_id)
+                    captured = True
+                except Exception:
+                    logger.exception("Failed to capture task file metadata: %s", task_id)
                 with self.store.connect() as db:
                     db.begin_write()
                     self._verify_task_owner(db, task_id)
@@ -911,8 +951,9 @@ class TaskService:
                     self._verify_task_owner(db, task_id)
                     row = db.execute("SELECT workspace_opened_at FROM service_tasks WHERE id=?", (task_id,)).fetchone()
                     if row:
-                        db.execute("UPDATE service_tasks SET workspace_expires_at=? WHERE id=?", (self.workspace_expiry(bool(row["workspace_opened_at"])), task_id))
-                if session:
+                        db.execute("UPDATE service_tasks SET workspace_expires_at=? WHERE id=?",
+                                   (self.workspace_expiry(bool(row["workspace_opened_at"]), db), task_id))
+                if session and not captured:
                     try:
                         self.capture_files(task_id)
                     except Exception:
@@ -933,65 +974,11 @@ class TaskService:
 
     def cleanup(self) -> int:
         self.cleanup_workspaces()
-        with self.store.connect() as db:
-            rows = db.execute("SELECT id,session_id FROM service_tasks WHERE expires_at<=? "
-                              "AND status IN ('completed','failed','cancelled')", (now(),)).fetchall()
-        count = 0
-        for row in rows:
-            with self._lock, self._workspace_guard(row["id"]), self.service.session_guard(row["session_id"]):
-                if row["id"] in self._active:
-                    continue
-                # Recheck the lease under the same lock used by browser continuation.
-                with self.store.connect() as db:
-                    current = db.execute("SELECT expires_at FROM service_tasks WHERE id=?", (row["id"],)).fetchone()
-                if current is None or current["expires_at"] > now():
-                    continue
-                state = self.service.sessions.get(row["session_id"])
-                if ((self.replicas and row["session_id"] and self.service.active_run(row["session_id"]))
-                    or state and (state.lock.locked() or self.service.active_run(state.id))):
-                    continue
-                if row["session_id"] and self.store.session_by_id(row["session_id"]):
-                    self.service.delete_session_admin(row["session_id"])
-                for run in list(self.service.runs.values()):
-                    if run.session_id == row["session_id"] and run.finished:
-                        self.service.run_manager.forget(run.id)
-                self._remove_staging(row["id"])
-                with self.store.connect() as db:
-                    db.execute("DELETE FROM service_tasks WHERE id=?", (row["id"],))
-                count += 1
-        return count
+        return purge_expired_tasks(self)
 
     def cleanup_workspaces(self) -> int:
         """Reclaim temporary files and agents; keep database inspection records until task retention."""
-        from umeko.host.file_manifest import session_root
-        with self.store.connect() as db:
-            rows = db.execute("SELECT id FROM service_tasks WHERE workspace_evicted_at IS NULL AND workspace_expires_at<=? "
-                              "AND status IN ('completed','failed','cancelled')", (now(),)).fetchall()
-        count = 0
-        for candidate in rows:
-            with self._lock, self._workspace_guard(candidate["id"]):
-                with self.store.connect() as db:
-                    row = db.execute("SELECT * FROM service_tasks WHERE id=?", (candidate["id"],)).fetchone()
-                if row is None or row["id"] in self._active or row["workspace_evicted_at"] or row["workspace_expires_at"] > now():
-                    continue
-                state = self.service.sessions.get(row["session_id"])
-                if ((self.replicas and row["session_id"] and self.service.active_run(row["session_id"]))
-                    or state and (state.lock.locked() or self.service.active_run(state.id))):
-                    continue
-                if row["session_id"]:
-                    self.capture_files(row["id"])
-                    self.service.evict_session(row["session_id"])
-                    root = session_root(self.service.data_root, row["user_id"], row["session_id"])
-                    if root is not None:
-                        shutil.rmtree(root)
-                    self.service.remove_script_trust(row["session_id"])
-                    for run in list(self.service.runs.values()):
-                        if run.session_id == row["session_id"] and run.finished:
-                            self.service.run_manager.forget(run.id)
-                with self.store.connect() as db:
-                    db.execute("UPDATE service_tasks SET workspace_evicted_at=? WHERE id=?", (now(), row["id"]))
-                count += 1
-        return count
+        return reclaim_workspaces(self, "expired")["cleaned"]
 
     def snapshot(self) -> dict:
         with self.store.connect() as db:

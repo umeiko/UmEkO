@@ -1333,7 +1333,7 @@
 </tr>
 </tbody>
 </table>
-<p>对应部署项为 <code>UMEKO_MACHINE_IDLE_SECONDS</code>、<code>UMEKO_TMP_IDLE_SECONDS</code>、<code>UMEKO_TASK_RETENTION_SECONDS</code>。管理员可以调整，具体到期时间以任务字段和临时工作台顶部显示为准。</p>
+<p>工作区空闲时长可在管理员「资源监控」中配置，未覆盖时使用 <code>UMEKO_MACHINE_IDLE_SECONDS</code> 和 <code>UMEKO_TMP_IDLE_SECONDS</code>。任务记录的保留期由 <code>UMEKO_TASK_RETENTION_SECONDS</code> 设置，具体到期时间以任务字段和临时工作台顶部显示为准。</p>
 <p>点击、键盘输入、滚动、发送请求等实际交互会更新临时工作台活动；仅保持页面打开、心跳、SSE 和被动轮询不会无限续期。后台定期清理文件，节点一旦过期就不可再访问，磁盘释放可能稍后完成。</p>
 <h2 id="_4">过期之后<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <p>浏览器显示“该节点已过期，请重新申请”。原 Task 在记录保留期内可能仍能查询结果文字与元数据，但文件下载和工作台不再可用。文件树快照不是文件备份。</p>

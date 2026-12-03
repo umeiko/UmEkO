@@ -1570,6 +1570,132 @@
 }
 ```
 
+### WorkspaceCleanupPatch
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "auto_cleanup": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Auto Cleanup"
+    },
+    "machine_idle_seconds": {
+      "anyOf": [
+        {
+          "maximum": 2592000.0,
+          "minimum": 60.0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Machine Idle Seconds"
+    },
+    "tmp_idle_seconds": {
+      "anyOf": [
+        {
+          "maximum": 2592000.0,
+          "minimum": 60.0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Tmp Idle Seconds"
+    }
+  },
+  "title": "WorkspaceCleanupPatch",
+  "type": "object"
+}
+```
+
+### WorkspaceCleanupPolicy
+
+```json
+{
+  "properties": {
+    "auto_cleanup": {
+      "title": "Auto Cleanup",
+      "type": "boolean"
+    },
+    "machine_idle_seconds": {
+      "title": "Machine Idle Seconds",
+      "type": "integer"
+    },
+    "tmp_idle_seconds": {
+      "title": "Tmp Idle Seconds",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "auto_cleanup",
+    "machine_idle_seconds",
+    "tmp_idle_seconds"
+  ],
+  "title": "WorkspaceCleanupPolicy",
+  "type": "object"
+}
+```
+
+### WorkspaceCleanupRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "scope": {
+      "default": "expired",
+      "enum": [
+        "expired",
+        "idle"
+      ],
+      "title": "Scope",
+      "type": "string"
+    }
+  },
+  "title": "WorkspaceCleanupRequest",
+  "type": "object"
+}
+```
+
+### WorkspaceCleanupResult
+
+```json
+{
+  "properties": {
+    "cleaned": {
+      "title": "Cleaned",
+      "type": "integer"
+    },
+    "failed": {
+      "title": "Failed",
+      "type": "integer"
+    },
+    "skipped": {
+      "title": "Skipped",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "cleaned",
+    "skipped",
+    "failed"
+  ],
+  "title": "WorkspaceCleanupResult",
+  "type": "object"
+}
+```
+
 ### _ActiveModelIn
 
 ```json
@@ -1584,6 +1710,48 @@
     "model_id"
   ],
   "title": "_ActiveModelIn",
+  "type": "object"
+}
+```
+
+### _AgentGroupModelsPatch
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "default_model_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Default Model Id"
+    },
+    "default_vision_model_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Default Vision Model Id"
+    },
+    "group_name": {
+      "maxLength": 80,
+      "title": "Group Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group_name"
+  ],
+  "title": "_AgentGroupModelsPatch",
   "type": "object"
 }
 ```
@@ -1651,6 +1819,18 @@
       "default": true,
       "title": "Enabled",
       "type": "boolean"
+    },
+    "group_name": {
+      "anyOf": [
+        {
+          "maxLength": 80,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Group Name"
     },
     "iconUrl": {
       "anyOf": [
@@ -2117,6 +2297,13 @@
       "title": "Expires Days",
       "type": "integer"
     },
+    "max_concurrent_tasks": {
+      "default": 0,
+      "maximum": 2147483647.0,
+      "minimum": 0.0,
+      "title": "Max Concurrent Tasks",
+      "type": "integer"
+    },
     "name": {
       "maxLength": 80,
       "minLength": 1,
@@ -2161,6 +2348,19 @@
       "minimum": 1.0,
       "title": "Expires Days",
       "type": "integer"
+    },
+    "max_concurrent_tasks": {
+      "anyOf": [
+        {
+          "maximum": 2147483647.0,
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Max Concurrent Tasks"
     },
     "rotate": {
       "default": false,

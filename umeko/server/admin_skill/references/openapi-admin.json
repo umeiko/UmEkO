@@ -390,6 +390,112 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "WorkspaceCleanupPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_cleanup": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Cleanup"
+          },
+          "machine_idle_seconds": {
+            "anyOf": [
+              {
+                "maximum": 2592000.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine Idle Seconds"
+          },
+          "tmp_idle_seconds": {
+            "anyOf": [
+              {
+                "maximum": 2592000.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmp Idle Seconds"
+          }
+        },
+        "title": "WorkspaceCleanupPatch",
+        "type": "object"
+      },
+      "WorkspaceCleanupPolicy": {
+        "properties": {
+          "auto_cleanup": {
+            "title": "Auto Cleanup",
+            "type": "boolean"
+          },
+          "machine_idle_seconds": {
+            "title": "Machine Idle Seconds",
+            "type": "integer"
+          },
+          "tmp_idle_seconds": {
+            "title": "Tmp Idle Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "auto_cleanup",
+          "machine_idle_seconds",
+          "tmp_idle_seconds"
+        ],
+        "title": "WorkspaceCleanupPolicy",
+        "type": "object"
+      },
+      "WorkspaceCleanupRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "default": "expired",
+            "enum": [
+              "expired",
+              "idle"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "title": "WorkspaceCleanupRequest",
+        "type": "object"
+      },
+      "WorkspaceCleanupResult": {
+        "properties": {
+          "cleaned": {
+            "title": "Cleaned",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cleaned",
+          "skipped",
+          "failed"
+        ],
+        "title": "WorkspaceCleanupResult",
+        "type": "object"
+      },
       "_ActiveModelIn": {
         "properties": {
           "model_id": {
@@ -401,6 +507,43 @@
           "model_id"
         ],
         "title": "_ActiveModelIn",
+        "type": "object"
+      },
+      "_AgentGroupModelsPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "default_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model Id"
+          },
+          "default_vision_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Vision Model Id"
+          },
+          "group_name": {
+            "maxLength": 80,
+            "title": "Group Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_name"
+        ],
+        "title": "_AgentGroupModelsPatch",
         "type": "object"
       },
       "_AgentIn": {
@@ -463,6 +606,18 @@
             "default": true,
             "title": "Enabled",
             "type": "boolean"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
           },
           "iconUrl": {
             "anyOf": [
@@ -859,6 +1014,13 @@
             "title": "Expires Days",
             "type": "integer"
           },
+          "max_concurrent_tasks": {
+            "default": 0,
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Max Concurrent Tasks",
+            "type": "integer"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -898,6 +1060,19 @@
             "minimum": 1.0,
             "title": "Expires Days",
             "type": "integer"
+          },
+          "max_concurrent_tasks": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Tasks"
           },
           "rotate": {
             "default": false,
@@ -1202,6 +1377,60 @@
           }
         ],
         "summary": "设置平台默认主模型",
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": true
+      }
+    },
+    "/admin/v1/agent-groups/models": {
+      "patch": {
+        "description": "group_name 匹配当前组成员，空字符串匹配未分组。提交默认主模型、视觉模型或两者。省略的字段保持每个成员的当前设置，null 恢复平台默认。整组在同一事务更新，新任务使用新配置。",
+        "operationId": "update_agent_group_models_admin_v1_agent_groups_models_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_AgentGroupModelsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Agent Group Models Admin V1 Agent Groups Models Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "批量设置分组默认模型",
+        "tags": [
+          "agents"
+        ],
         "x-umeko-automatic-retry": false,
         "x-umeko-mutating": true
       }
@@ -2540,6 +2769,138 @@
         "x-umeko-mutating": false
       }
     },
+    "/admin/v1/resources/workspace-cleanup": {
+      "get": {
+        "description": "返回自动清理开关和机器、浏览器临时工作区空闲秒数。",
+        "operationId": "workspace_cleanup_policy_admin_v1_resources_workspace_cleanup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceCleanupPolicy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "读取工作区清理设置",
+        "tags": [
+          "monitoring"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": false
+      },
+      "patch": {
+        "description": "仅更新传入字段。空闲时长用于新建或续期，已记录的过期时间持续有效。停用自动清理会暂停定时清理工作区及任务历史，已到期链接仍不可访问。",
+        "operationId": "set_workspace_cleanup_policy_admin_v1_resources_workspace_cleanup_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceCleanupPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceCleanupPolicy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "设置工作区自动清理",
+        "tags": [
+          "monitoring"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": true
+      },
+      "post": {
+        "description": "expired 仅清理已到期工作区，idle 也清理未到期的空闲工作区。跳过活跃任务和续聊。工作台与产物下载失效，任务正文、调用记录和文件树元数据保留至历史清理。",
+        "operationId": "clean_machine_workspaces_admin_v1_resources_workspace_cleanup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceCleanupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceCleanupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "手动清理机器工作区",
+        "tags": [
+          "monitoring"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": true
+      }
+    },
     "/admin/v1/runtime-config": {
       "get": {
         "description": "返回持久化覆盖值；max_tool_iterations=null 表示没有覆盖。",
@@ -2834,7 +3195,7 @@
         "x-umeko-mutating": true
       },
       "patch": {
-        "description": "enabled 控制启停；rotate=true 生成新凭据并撤销旧令牌。不要在超时后盲目重复轮换。停用不自动取消任务。",
+        "description": "max_concurrent_tasks 限制同一账号在所有智能体、协议和实例中的同时执行任务数，0 表示只受全局额度约束。新限额在调度时使用。enabled 控制启停，rotate=true 生成新凭据并撤销旧令牌。停用不自动取消任务。",
         "operationId": "update_service_account_admin_v1_service_accounts__account_id__patch",
         "parameters": [
           {

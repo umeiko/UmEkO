@@ -2,7 +2,7 @@
 
 > 自动生成：请修改源码或生成器，不直接编辑本文件。
 
-共 **76** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
+共 **80** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
 
 路径为应用内部路由；带前缀部署时在公共 URL 前加 `UMEKO_ADMIN_BASE_PATH`。认证与操作行为来自运行时管理契约。
 
@@ -17,12 +17,16 @@
 | POST | `/admin/logout` | 退出管理员登录 |
 | GET | `/admin/v1/me` | 当前管理员 |
 | GET | `/admin/v1/resources` | 资源监控 |
+| GET | `/admin/v1/resources/workspace-cleanup` | 读取工作区清理设置 |
+| POST | `/admin/v1/resources/workspace-cleanup` | 手动清理机器工作区 |
+| PATCH | `/admin/v1/resources/workspace-cleanup` | 设置工作区自动清理 |
 | GET | `/admin/v1/service-accounts` | 服务账号列表 |
 | POST | `/admin/v1/service-accounts` | 创建服务账号 |
 | GET | `/admin/v1/service-access` | 读取机器接入方式 |
 | PUT | `/admin/v1/service-access` | 设置机器接入方式 |
 | GET | `/admin/v1/agents` | 智能体目录与配置选项 |
 | POST | `/admin/v1/agents` | 创建智能体 |
+| PATCH | `/admin/v1/agent-groups/models` | 批量设置分组默认模型 |
 | PUT | `/admin/v1/agents/{agent_id}` | 更新智能体 |
 | GET | `/admin/v1/agents/{agent_id}` | 读取智能体 |
 | DELETE | `/admin/v1/agents/{agent_id}` | 删除智能体 |
@@ -156,6 +160,55 @@
 | 200 | application/json: object |
 | 401 | 未登录、会话失效或不是管理员。 |
 
+## GET /admin/v1/resources/workspace-cleanup
+
+读取工作区清理设置
+
+认证：`umeko_admin` Cookie。
+
+返回自动清理开关和机器、浏览器临时工作区空闲秒数。
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: WorkspaceCleanupPolicy |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## POST /admin/v1/resources/workspace-cleanup
+
+手动清理机器工作区
+
+认证：`umeko_admin` Cookie。
+
+expired 仅清理已到期工作区，idle 也清理未到期的空闲工作区。跳过活跃任务和续聊。工作台与产物下载失效，任务正文、调用记录和文件树元数据保留至历史清理。
+
+请求体：必填。
+
+`application/json` → `WorkspaceCleanupRequest`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: WorkspaceCleanupResult |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## PATCH /admin/v1/resources/workspace-cleanup
+
+设置工作区自动清理
+
+认证：`umeko_admin` Cookie。
+
+仅更新传入字段。空闲时长用于新建或续期，已记录的过期时间持续有效。停用自动清理会暂停定时清理工作区及任务历史，已到期链接仍不可访问。
+
+请求体：必填。
+
+`application/json` → `WorkspaceCleanupPatch`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: WorkspaceCleanupPolicy |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
 ## GET /admin/v1/service-accounts
 
 服务账号列表
@@ -246,6 +299,24 @@ auth_mode 可选 required 或 anonymous。a2a_sse_keepalive 控制新 A2A 流的
 | 响应码 | 内容 |
 | --- | --- |
 | 201 | application/json: object |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## PATCH /admin/v1/agent-groups/models
+
+批量设置分组默认模型
+
+认证：`umeko_admin` Cookie。
+
+group_name 匹配当前组成员，空字符串匹配未分组。提交默认主模型、视觉模型或两者。省略的字段保持每个成员的当前设置，null 恢复平台默认。整组在同一事务更新，新任务使用新配置。
+
+请求体：必填。
+
+`application/json` → `_AgentGroupModelsPatch`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: object |
 | 422 | application/json: HTTPValidationError |
 | 401 | 未登录、会话失效或不是管理员。 |
 
@@ -349,7 +420,7 @@ auth_mode 可选 required 或 anonymous。a2a_sse_keepalive 控制新 A2A 流的
 
 认证：`umeko_admin` Cookie。
 
-enabled 控制启停；rotate=true 生成新凭据并撤销旧令牌。不要在超时后盲目重复轮换。停用不自动取消任务。
+max_concurrent_tasks 限制同一账号在所有智能体、协议和实例中的同时执行任务数，0 表示只受全局额度约束。新限额在调度时使用。enabled 控制启停，rotate=true 生成新凭据并撤销旧令牌。停用不自动取消任务。
 
 | 参数 | 位置 | 必填 | 类型与约束 |
 | --- | --- | --- | --- |

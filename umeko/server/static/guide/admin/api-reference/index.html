@@ -869,6 +869,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1resourcesworkspace-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/resources/workspace-cleanup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#post-adminv1resourcesworkspace-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /admin/v1/resources/workspace-cleanup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#patch-adminv1resourcesworkspace-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PATCH /admin/v1/resources/workspace-cleanup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#get-adminv1service-accounts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -928,6 +961,17 @@
     <span class="md-ellipsis">
       
         POST /admin/v1/agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#patch-adminv1agent-groupsmodels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PATCH /admin/v1/agent-groups/models
       
     </span>
   </a>
@@ -2040,6 +2084,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1resourcesworkspace-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/resources/workspace-cleanup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#post-adminv1resourcesworkspace-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /admin/v1/resources/workspace-cleanup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#patch-adminv1resourcesworkspace-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PATCH /admin/v1/resources/workspace-cleanup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#get-adminv1service-accounts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2099,6 +2176,17 @@
     <span class="md-ellipsis">
       
         POST /admin/v1/agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#patch-adminv1agent-groupsmodels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PATCH /admin/v1/agent-groups/models
       
     </span>
   </a>
@@ -2841,7 +2929,7 @@
 <blockquote>
 <p>自动生成：请修改源码或生成器，不直接编辑本文件。</p>
 </blockquote>
-<p>共 <strong>76</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
+<p>共 <strong>80</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
 <p>路径为应用内部路由；带前缀部署时在公共 URL 前加 <code>UMEKO_ADMIN_BASE_PATH</code>。认证与操作行为来自运行时管理契约。</p>
 <p>泛型 <code>object</code> / 任意 JSON 表示源码尚未声明完整字段模型，请结合各专题指南。表中响应码来自 OpenAPI，不包含中间件产生的全部错误。</p>
 <h2 id="_2">接口索引<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
@@ -2881,6 +2969,21 @@
 </tr>
 <tr>
 <td>GET</td>
+<td><code>/admin/v1/resources/workspace-cleanup</code></td>
+<td>读取工作区清理设置</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/admin/v1/resources/workspace-cleanup</code></td>
+<td>手动清理机器工作区</td>
+</tr>
+<tr>
+<td>PATCH</td>
+<td><code>/admin/v1/resources/workspace-cleanup</code></td>
+<td>设置工作区自动清理</td>
+</tr>
+<tr>
+<td>GET</td>
 <td><code>/admin/v1/service-accounts</code></td>
 <td>服务账号列表</td>
 </tr>
@@ -2908,6 +3011,11 @@
 <td>POST</td>
 <td><code>/admin/v1/agents</code></td>
 <td>创建智能体</td>
+</tr>
+<tr>
+<td>PATCH</td>
+<td><code>/admin/v1/agent-groups/models</code></td>
+<td>批量设置分组默认模型</td>
 </tr>
 <tr>
 <td>PUT</td>
@@ -3340,6 +3448,84 @@
 </tr>
 </tbody>
 </table>
+<h2 id="get-adminv1resourcesworkspace-cleanup">GET /admin/v1/resources/workspace-cleanup<a class="headerlink" href="#get-adminv1resourcesworkspace-cleanup" title="Permanent link">&para;</a></h2>
+<p>读取工作区清理设置</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>返回自动清理开关和机器、浏览器临时工作区空闲秒数。</p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: WorkspaceCleanupPolicy</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="post-adminv1resourcesworkspace-cleanup">POST /admin/v1/resources/workspace-cleanup<a class="headerlink" href="#post-adminv1resourcesworkspace-cleanup" title="Permanent link">&para;</a></h2>
+<p>手动清理机器工作区</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>expired 仅清理已到期工作区，idle 也清理未到期的空闲工作区。跳过活跃任务和续聊。工作台与产物下载失效，任务正文、调用记录和文件树元数据保留至历史清理。</p>
+<p>请求体：必填。</p>
+<p><code>application/json</code> → <code>WorkspaceCleanupRequest</code></p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: WorkspaceCleanupResult</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="patch-adminv1resourcesworkspace-cleanup">PATCH /admin/v1/resources/workspace-cleanup<a class="headerlink" href="#patch-adminv1resourcesworkspace-cleanup" title="Permanent link">&para;</a></h2>
+<p>设置工作区自动清理</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>仅更新传入字段。空闲时长用于新建或续期，已记录的过期时间持续有效。停用自动清理会暂停定时清理工作区及任务历史，已到期链接仍不可访问。</p>
+<p>请求体：必填。</p>
+<p><code>application/json</code> → <code>WorkspaceCleanupPatch</code></p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: WorkspaceCleanupPolicy</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
 <h2 id="get-adminv1service-accounts">GET /admin/v1/service-accounts<a class="headerlink" href="#get-adminv1service-accounts" title="Permanent link">&para;</a></h2>
 <p>服务账号列表</p>
 <p>认证：<code>umeko_admin</code> Cookie。</p>
@@ -3478,6 +3664,34 @@
 <tbody>
 <tr>
 <td>201</td>
+<td>application/json: object</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="patch-adminv1agent-groupsmodels">PATCH /admin/v1/agent-groups/models<a class="headerlink" href="#patch-adminv1agent-groupsmodels" title="Permanent link">&para;</a></h2>
+<p>批量设置分组默认模型</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>group_name 匹配当前组成员，空字符串匹配未分组。提交默认主模型、视觉模型或两者。省略的字段保持每个成员的当前设置，null 恢复平台默认。整组在同一事务更新，新任务使用新配置。</p>
+<p>请求体：必填。</p>
+<p><code>application/json</code> → <code>_AgentGroupModelsPatch</code></p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
 <td>application/json: object</td>
 </tr>
 <tr>
@@ -3715,7 +3929,7 @@
 <h2 id="patch-adminv1service-accountsaccount_id">PATCH /admin/v1/service-accounts/{account_id}<a class="headerlink" href="#patch-adminv1service-accountsaccount_id" title="Permanent link">&para;</a></h2>
 <p>更新或轮换服务凭据</p>
 <p>认证：<code>umeko_admin</code> Cookie。</p>
-<p>enabled 控制启停；rotate=true 生成新凭据并撤销旧令牌。不要在超时后盲目重复轮换。停用不自动取消任务。</p>
+<p>max_concurrent_tasks 限制同一账号在所有智能体、协议和实例中的同时执行任务数，0 表示只受全局额度约束。新限额在调度时使用。enabled 控制启停，rotate=true 生成新凭据并撤销旧令牌。停用不自动取消任务。</p>
 <table>
 <thead>
 <tr>

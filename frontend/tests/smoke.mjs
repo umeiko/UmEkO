@@ -1212,6 +1212,69 @@ try {
         () => document.querySelector('#a2a-sse-keepalive')?.checked === false,
       );
       if (process.env.UMEKO_UI_FOCUS === 'a2a-keepalive') continue;
+      if (process.env.UMEKO_UI_FOCUS === 'task-controls') {
+        const agentUrl = adminBase + '/admin/v1/agents';
+        const { models } = await (await context.request.get(agentUrl)).json();
+        const vision = models.find((model) => model.vision).id;
+        for (const slug of ['test-reviewer', 'test-reviewer-two']) {
+          const created = await context.request.post(agentUrl, {
+            data: { slug, name: slug, description: 'Synthetic fixture', group_name: 'Review' },
+          });
+          assert.equal(created.status(), 201);
+        }
+        await page.reload();
+        await page.locator('#agent-group-filter').selectOption('Review');
+        assert.equal(await page.locator('#agent-definitions tr').count(), 2);
+        await page.locator('#agent-group-models').click();
+        await page.locator('#group-main-model').selectOption(models[0].id);
+        await page.locator('#group-vision-model').selectOption(vision);
+        const bulkSave = page.waitForResponse(
+          (r) => r.url() === adminBase + '/admin/v1/agent-groups/models',
+        );
+        await page.getByRole('button', { name: '应用到整组', exact: true }).click();
+        assert.deepEqual(await (await bulkSave).json(), { updated: 2 });
+        await page.getByRole('button', { name: '设置并发', exact: true }).first().click();
+        await page.locator('#service-limit-value').fill('2');
+        const limitSave = page.waitForResponse(
+          (r) =>
+            r.url().startsWith(adminBase + '/admin/v1/service-accounts/') &&
+            r.request().method() === 'PATCH',
+        );
+        await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+        assert.equal((await (await limitSave).json()).max_concurrent_tasks, 2);
+        await page.locator('#tab-resources').click();
+        const cleanupUrl = adminBase + '/admin/v1/resources/workspace-cleanup';
+        await page.locator('#workspace-tmp-idle').fill('600');
+        const cleanupSave = page.waitForResponse(
+          (r) => r.url() === cleanupUrl && r.request().method() === 'PATCH',
+        );
+        await page.getByRole('button', { name: '保存清理设置', exact: true }).click();
+        assert.equal((await (await cleanupSave).json()).tmp_idle_seconds, 600);
+        await page.getByRole('button', { name: '立即清理', exact: true }).click();
+        const manualCleanup = page.waitForResponse(
+          (r) => r.url() === cleanupUrl && r.request().method() === 'POST',
+        );
+        await page.getByRole('dialog').getByRole('button', { name: '确认', exact: true }).click();
+        assert.equal((await manualCleanup).status(), 200);
+        await page.locator('#workspace-cleanup [role="status"]').waitFor();
+        await page.reload();
+        await page.locator('#tab-resources').click();
+        await page.locator('#workspace-tmp-idle').waitFor();
+        assert.equal(await page.locator('#workspace-tmp-idle').inputValue(), '600');
+        await page.getByRole('button', { name: '退出登录', exact: true }).click();
+        await page.locator('#l-user').waitFor();
+        assert.equal((await context.request.get(cleanupUrl)).status(), 401);
+        assert.deepEqual(errors, []);
+        if (adminPrefix)
+          assert.ok(
+            adminRequests.every((p) => p.startsWith(adminPrefix + '/') || p === '/favicon.ico'),
+          );
+        await context.close();
+        console.log(
+          `Passed task controls: ${prefix || '/'} (group models, credential concurrency, cleanup)`,
+        );
+        continue;
+      }
       await checkAdminAutomation(page, context, adminBase, publicBase, state, { loggedIn: true });
       if (process.env.UMEKO_UI_FOCUS === 'admin-automation') {
         await checkAdminAutomationLayout(page, prefix, screenshot, 'admin-automation-console');

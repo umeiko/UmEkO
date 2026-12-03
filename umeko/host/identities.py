@@ -41,11 +41,13 @@ class IdentityStore:
               resource TEXT NOT NULL, scopes TEXT NOT NULL, expires_at TEXT NOT NULL
             );
             """)
+            if "max_concurrent_tasks" not in db.columns("service_accounts"):
+                db.execute("ALTER TABLE service_accounts ADD COLUMN max_concurrent_tasks INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _view(row) -> dict:
         return {**{key: row[key] for key in (
-            "id", "name", "user_id", "created_at", "expires_at", "last_used_at")},
+            "id", "name", "user_id", "created_at", "expires_at", "last_used_at", "max_concurrent_tasks")},
                 "enabled": bool(row["enabled"]), "scopes": json.loads(row["scopes"])}
 
     def list(self) -> list[dict]:
@@ -73,7 +75,7 @@ class IdentityStore:
                            (user_id, "anonymous-" + user_id, "!machine-only", now(), "user", "anonymous"))
         return {"id": "anonymous", "user_id": user_id, "name": "免鉴权调用", "scopes": sorted(SCOPES)}
 
-    def create(self, name: str, scopes: list[str], expires_days: int = 90) -> dict:
+    def create(self, name: str, scopes: list[str], expires_days: int = 90, max_concurrent_tasks: int = 0) -> dict:
         name = name.strip()
         if not 1 <= len(name) <= 80 or not scopes or not set(scopes) <= SCOPES:
             raise ValueError("名称须为 1–80 字符，权限须来自支持的任务权限")
@@ -86,15 +88,16 @@ class IdentityStore:
             with self.store.connect() as db:
                 db.execute("INSERT INTO users(id,username,password_hash,created_at,role,kind) VALUES(?,?,?,?,?,?)",
                            (user_id, account_id, "!machine-only", created, "user", "service"))
-                db.execute("INSERT INTO service_accounts(id,name,user_id,scopes,token_hash,created_at,expires_at) "
-                           "VALUES(?,?,?,?,?,?,?)", (account_id, name, user_id, json.dumps(sorted(set(scopes))),
-                                                    digest(token), created, expires))
+                db.execute("INSERT INTO service_accounts(id,name,user_id,scopes,token_hash,created_at,expires_at,"
+                           "max_concurrent_tasks) VALUES(?,?,?,?,?,?,?,?)",
+                           (account_id, name, user_id, json.dumps(sorted(set(scopes))),
+                            digest(token), created, expires, max_concurrent_tasks))
         except DatabaseIntegrityError as exc:
             raise ValueError("服务账号名称已存在") from exc
         return {**next(a for a in self.list() if a["id"] == account_id), "token": token}
 
     def update(self, account_id: str, *, enabled: bool | None = None, rotate: bool = False,
-               expires_days: int = 90) -> dict:
+               expires_days: int = 90, max_concurrent_tasks: int | None = None) -> dict:
         if not 1 <= expires_days <= 3650:
             raise ValueError("凭据有效期须为 1–3650 天")
         token = "umeko_svc_" + secrets.token_urlsafe(36) if rotate else None
@@ -104,6 +107,9 @@ class IdentityStore:
                 raise KeyError("服务账号不存在")
             if enabled is not None:
                 db.execute("UPDATE service_accounts SET enabled=? WHERE id=?", (int(enabled), account_id))
+            if max_concurrent_tasks is not None:
+                db.execute("UPDATE service_accounts SET max_concurrent_tasks=? WHERE id=?",
+                           (max_concurrent_tasks, account_id))
             if token:
                 expires = (datetime.now(timezone.utc) + timedelta(days=expires_days)).isoformat()
                 db.execute("UPDATE service_accounts SET token_hash=?,expires_at=? WHERE id=?",
