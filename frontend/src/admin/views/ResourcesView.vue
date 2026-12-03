@@ -7,6 +7,7 @@ import { bytes, encode } from '../../shared/api.js';
 import HelpTip from '../../shared/HelpTip.vue';
 import UiIcon from '../../shared/UiIcon.vue';
 import RecordInspector from '../RecordInspector.vue';
+import WorkspaceCleanup from '../WorkspaceCleanup.vue';
 const snapshot = ref(null),
   tasks = ref([]),
   error = ref(''),
@@ -182,6 +183,7 @@ async function cancel(t) {
           ><span class="muted">{{ tr('数据库') }} {{ bytes(current.service.database_bytes) }}</span>
         </div>
       </section>
+      <WorkspaceCleanup @cleaned="load" />
       <section class="card">
         <header class="card-head">
           <div class="heading-line">

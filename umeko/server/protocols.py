@@ -274,7 +274,10 @@ class A2AHandler(RequestHandler):
                 with self.tasks.store.connect() as db:
                     result = db.execute("SELECT result_json FROM service_tasks WHERE id=?", (record["id"],)).fetchone()
                 if result and result["result_json"]:
-                    task.artifacts[-1].parts.append(a2a.Part(data=ParseDict(json.loads(result["result_json"]), Value())))
+                    payload = json.loads(result["result_json"])
+                    if view["workspace_state"] == "expired":
+                        payload["files"] = []
+                    task.artifacts[-1].parts.append(a2a.Part(data=ParseDict(payload, Value())))
             for artifact in view["artifacts"]:
                 task.artifacts.append(a2a.Artifact(artifact_id=artifact["id"], name=artifact["name"],
                     parts=[a2a.Part(url=artifact["download_url"], filename=artifact["name"], media_type=artifact["media_type"])]))

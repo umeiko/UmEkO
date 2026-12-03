@@ -15,6 +15,12 @@ class AgentSlugConflict(ValueError):
     """Another agent already owns this access path."""
 
 
+def normalize_group(name):
+    if not isinstance(name, str) or len(name.strip()) > 80 or any(ord(char) < 32 for char in name):
+        raise ValueError("分组名称须为 0–80 个字符，且不能包含控制字符")
+    return name.strip()
+
+
 class AgentRegistry:
     def __init__(self, store):
         self.store = store
@@ -30,6 +36,7 @@ class AgentRegistry:
         value = json.loads(row["definition_json"])
         value.setdefault("default_vision_model_id", None)
         value.setdefault("disclosed_model_ids", None)
+        value.setdefault("group_name", "")
         return {**value, "id": row["id"],
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
@@ -111,10 +118,17 @@ class AgentRegistry:
         stamp = datetime.now(timezone.utc).isoformat()
         agent_id = agent_id or "agt_" + uuid.uuid4().hex
         # Store only the definition, never IDs or timestamps supplied by a client.
-        allowed = {"slug", "name", "description", "version", "system_prompt", "default_model_id", "default_vision_model_id", "disclosed_model_ids", "skill_names", "enabled", "documentationUrl", "iconUrl", "provider"}
+        allowed = {"slug", "name", "description", "version", "system_prompt", "default_model_id",
+                   "default_vision_model_id", "disclosed_model_ids", "skill_names", "enabled",
+                   "documentationUrl", "iconUrl", "provider", "group_name"}
         value = {key: val for key, val in value.items() if key in allowed}
+        if "group_name" in value:
+            value["group_name"] = normalize_group(value["group_name"])
         with self.store.connect() as db:
             db.begin_write()
+            if "group_name" not in value:
+                existing = db.execute("SELECT * FROM agent_definitions WHERE id=?", (agent_id,)).fetchone()
+                value["group_name"] = self._view(existing)["group_name"] if existing else ""
             conflict = db.execute("SELECT id FROM agent_definitions WHERE slug=? AND id<>?", (slug, agent_id)).fetchone()
             if conflict:
                 raise AgentSlugConflict("访问路径已被其他智能体使用")
@@ -122,6 +136,30 @@ class AgentRegistry:
                        "name=excluded.name,enabled=excluded.enabled,definition_json=excluded.definition_json,updated_at=excluded.updated_at",
                        (agent_id, slug, value["name"], int(value["enabled"]), json.dumps(value, ensure_ascii=False), stamp, stamp))
         return self.get(agent_id)
+
+    def set_group_models(self, group_name, updates):
+        group_name = normalize_group(group_name)
+        if not updates or set(updates) - {"default_model_id", "default_vision_model_id"}:
+            raise ValueError("请选择需要更新的模型")
+        stamp = datetime.now(timezone.utc).isoformat()
+        with self.store.connect() as db:
+            db.begin_write()
+            for field, model_id in updates.items():
+                if model_id is None:
+                    continue
+                model = db.execute("SELECT vision FROM provider_models WHERE id=?", (model_id,)).fetchone()
+                if model is None:
+                    raise ValueError("所选模型不存在")
+                if field == "default_vision_model_id" and not model["vision"]:
+                    raise ValueError("默认视觉模型须具备视觉能力")
+            members = []
+            for row in db.execute("SELECT id,definition_json FROM agent_definitions"):
+                definition = json.loads(row["definition_json"])
+                if definition.get("group_name", "") == group_name:
+                    definition.update(updates)
+                    members.append((json.dumps(definition, ensure_ascii=False), stamp, row["id"]))
+            db.executemany("UPDATE agent_definitions SET definition_json=?,updated_at=? WHERE id=?", members)
+        return len(members)
 
     def dispatched(self, definition):
         selected = set(definition["skill_names"])

@@ -50,12 +50,16 @@ class TemporaryWorkspaceMiddleware:
             if task is None:
                 return await JSONResponse(EXPIRED, status_code=410, headers=PRIVATE)(scope, receive, send)
             active = await asyncio.to_thread(self.tasks.workspace_active, sid)
+            policy = await asyncio.to_thread(self.tasks.cleanup_policy)
             busy = not task["completed_at"] or active is not None
             deadline = min(task["expires_at"], task["workspace_expires_at"]) if task["workspace_expires_at"] else task["expires_at"]
-            return await JSONResponse({"state": "ready" if sid and (task["run_id"] or task["completed_at"]) else "pending", "task_id": task["id"],
-                                       "session_id": sid, "agent_name": snapshot.get("name", "Agent"),
-                                       "status": task["status"], "expires_at": None if busy else deadline,
-                                       "idle_seconds": self.tasks.settings.tmp_idle_seconds}, headers=PRIVATE)(scope, receive, send)
+            view = {
+                "state": "ready" if sid and (task["run_id"] or task["completed_at"]) else "pending",
+                "task_id": task["id"], "session_id": sid, "agent_name": snapshot.get("name", "Agent"),
+                "status": task["status"], "expires_at": None if busy else deadline,
+                "idle_seconds": policy["tmp_idle_seconds"],
+            }
+            return await JSONResponse(view, headers=PRIVATE)(scope, receive, send)
         if not sid:
             return await JSONResponse({"detail": "临时工作台正在准备", "code": "temporary_workspace_pending"}, status_code=409, headers=PRIVATE)(scope, receive, send)
         service, store = self.tasks.service, self.tasks.store

@@ -52,7 +52,10 @@ class ResourceMonitor:
         disk = psutil.disk_usage(str(self.service.data_root))
         with self.service.store.connect() as db:
             sessions = db.execute("SELECT COUNT(*) FROM agent_sessions WHERE purpose='chat'").fetchone()[0]
-            machine_sessions = db.execute("SELECT COUNT(*) FROM agent_sessions WHERE purpose='task'").fetchone()[0]
+            machine_sessions = db.execute(
+                "SELECT COUNT(*) FROM service_tasks t JOIN agent_sessions s ON s.id=t.session_id "
+                "WHERE s.purpose='task' AND t.workspace_evicted_at IS NULL",
+            ).fetchone()[0]
             replicas = self.service.replicas
             if replicas:
                 statuses = dict(db.execute("SELECT status,COUNT(*) FROM replica_runs GROUP BY status"))

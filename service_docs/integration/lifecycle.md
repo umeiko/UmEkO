@@ -36,7 +36,7 @@ A2A 的 contextId 只给任务分组。反复创建新 Task，即使业务内容
 | 调用记录、结果文字、消息、工具记录与文件树快照 | 默认在任务结束后保留 24 小时 |
 | 普通网页登录会话 | 按普通会话管理，不套用上述临时节点闲置规则 |
 
-对应部署项为 `UMEKO_MACHINE_IDLE_SECONDS`、`UMEKO_TMP_IDLE_SECONDS`、`UMEKO_TASK_RETENTION_SECONDS`。管理员可以调整，具体到期时间以任务字段和临时工作台顶部显示为准。
+工作区空闲时长可在管理员「资源监控」中配置，未覆盖时使用 `UMEKO_MACHINE_IDLE_SECONDS` 和 `UMEKO_TMP_IDLE_SECONDS`。任务记录的保留期由 `UMEKO_TASK_RETENTION_SECONDS` 设置，具体到期时间以任务字段和临时工作台顶部显示为准。
 
 点击、键盘输入、滚动、发送请求等实际交互会更新临时工作台活动；仅保持页面打开、心跳、SSE 和被动轮询不会无限续期。后台定期清理文件，节点一旦过期就不可再访问，磁盘释放可能稍后完成。
 

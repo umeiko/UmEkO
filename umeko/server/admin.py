@@ -22,6 +22,7 @@ from umeko.host.identities import A2A_SSE_KEEPALIVE, SCOPES
 from umeko.config import Settings, normalize_base_path
 from umeko.host.service import AgentService
 from umeko.host.storage import Store
+from umeko.server.admin_workspace_cleanup import mount_workspace_controls
 from umeko.skillpacks import parse_skill_pack_text
 from umeko.skill_layout import entries as skill_entries, entry_path, member_path, file_metadata, slug
 
@@ -171,12 +172,14 @@ class _ServiceAccountIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     scopes: list[str] = Field(default_factory=lambda: sorted(SCOPES))
     expires_days: int = Field(default=90, ge=1, le=3650)
+    max_concurrent_tasks: int = Field(default=0, ge=0, le=2_147_483_647, strict=True)
 
 
 class _ServiceAccountPatch(BaseModel):
     enabled: bool | None = None
     rotate: bool = False
     expires_days: int = Field(default=90, ge=1, le=3650)
+    max_concurrent_tasks: int | None = Field(default=None, ge=0, le=2_147_483_647, strict=True)
 
 
 class _ServiceAccessIn(BaseModel):
@@ -204,6 +207,14 @@ class _AgentIn(BaseModel):
     documentationUrl: str | None = None
     iconUrl: str | None = None
     provider: dict | None = None
+    group_name: str | None = Field(default=None, max_length=80)
+
+
+class _AgentGroupModelsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    group_name: str = Field(max_length=80)
+    default_model_id: str | None = None
+    default_vision_model_id: str | None = None
 
 
 def create_admin_app(settings: Settings, service: AgentService, store: Store, public_url: str | None = None) -> FastAPI:
@@ -270,6 +281,8 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
     def resources() -> dict:
         return service.resource_monitor.snapshot()
 
+    mount_workspace_controls(app, service)
+
     @app.get("/admin/v1/service-accounts", tags=["service access"])
     def service_accounts() -> dict:
         return {"accounts": service.identity_store.list(), "scopes": sorted(SCOPES),
@@ -320,6 +333,18 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
             return agent_view(service.agent_registry.save(payload.model_dump(exclude_none=True)))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @app.patch("/admin/v1/agent-groups/models", tags=["agents"])
+    def update_agent_group_models(payload: _AgentGroupModelsPatch) -> dict:
+        try:
+            count = service.agent_registry.set_group_models(
+                payload.group_name, payload.model_dump(exclude={"group_name"}, exclude_unset=True),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if count == 0:
+            raise HTTPException(404, "分组中没有智能体")
+        return {"updated": count}
 
     @app.put("/admin/v1/agents/{agent_id}", tags=["agents"])
     def update_agent(agent_id: str, payload: _AgentIn) -> dict:
@@ -372,7 +397,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
     def create_service_account(payload: _ServiceAccountIn, response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
         try:
-            return service.identity_store.create(payload.name, payload.scopes, payload.expires_days)
+            return service.identity_store.create(**payload.model_dump())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 

@@ -17,7 +17,31 @@ const accounts = ref([]),
   loading = ref(true),
   error = ref('');
 const scopes = ['tasks:create', 'tasks:read', 'tasks:cancel', 'artifacts:read'];
-const account = reactive({ name: '', expires_days: 90, scopes: [...scopes] });
+const account = reactive({
+  name: '',
+  expires_days: 90,
+  scopes: [...scopes],
+  max_concurrent_tasks: 0,
+});
+const accountLimit = ref(null);
+const limitOpen = ref(false);
+const limitSaving = ref(false);
+const groupFilter = ref(null);
+const groups = computed(() =>
+  [...new Set(data.value.agents.map((a) => a.group_name).filter(Boolean))].sort(),
+);
+const visibleAgents = computed(() =>
+  data.value.agents.filter(
+    (a) => groupFilter.value === null || (a.group_name || '') === groupFilter.value,
+  ),
+);
+const groupOpen = ref(false);
+const groupSaving = ref(false);
+const groupModels = reactive({
+  group_name: '',
+  default_model_id: 'keep',
+  default_vision_model_id: 'keep',
+});
 const creating = ref(false),
   accountFeedback = ref(''),
   accountBad = ref(false),
@@ -52,6 +76,9 @@ async function copy(value) {
 }
 const form = reactive({});
 const visionModels = computed(() => data.value.models.filter((m) => m.vision));
+const taskLimitHelp = computed(() =>
+  tr('同一服务账号跨智能体、协议和实例共享并发额度。达到上限时继续排队。0 表示只受全局额度限制。'),
+);
 const authHelp = computed(() =>
   mode.value === 'anonymous'
     ? tr(
@@ -73,6 +100,7 @@ async function refresh() {
     mode.value = access.auth_mode;
     keepalive.value = access.a2a_sse_keepalive ?? true;
     data.value = b;
+    if (groupFilter.value && !groups.value.includes(groupFilter.value)) groupFilter.value = null;
   } catch (e) {
     error.value = e.message;
   } finally {
@@ -125,6 +153,10 @@ async function createAccount() {
     accountFeedback.value = tr('有效天数请输入 1–3650 之间的整数');
     return;
   }
+  if (!validTaskLimit(account.max_concurrent_tasks)) {
+    accountFeedback.value = tr('请输入有效的非负整数并发上限');
+    return;
+  }
   if (!account.scopes.length) {
     accountFeedback.value = tr('请至少选择一项权限');
     return;
@@ -146,6 +178,56 @@ async function createAccount() {
     notify(e.message, true);
   } finally {
     creating.value = false;
+  }
+}
+function validTaskLimit(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 2147483647;
+}
+function editLimit(a) {
+  accountLimit.value = { id: a.id, name: a.name, max_concurrent_tasks: a.max_concurrent_tasks };
+  limitOpen.value = true;
+}
+async function saveLimit() {
+  if (!validTaskLimit(accountLimit.value.max_concurrent_tasks) || limitSaving.value) return;
+  limitSaving.value = true;
+  try {
+    await run(async () => {
+      const a = accountLimit.value;
+      await api('PATCH', `/admin/v1/service-accounts/${encode(a.id)}`, {
+        max_concurrent_tasks: a.max_concurrent_tasks,
+      });
+      limitOpen.value = false;
+      await refresh();
+      notify(tr('执行并发上限已保存'));
+    });
+  } finally {
+    limitSaving.value = false;
+  }
+}
+function editGroupModels() {
+  Object.assign(groupModels, {
+    group_name: groupFilter.value,
+    default_model_id: 'keep',
+    default_vision_model_id: 'keep',
+  });
+  groupOpen.value = true;
+}
+async function saveGroupModels() {
+  if (groupSaving.value) return;
+  const payload = { group_name: groupModels.group_name };
+  for (const field of ['default_model_id', 'default_vision_model_id']) {
+    if (groupModels[field] !== 'keep') payload[field] = groupModels[field] || null;
+  }
+  groupSaving.value = true;
+  try {
+    await run(async () => {
+      const { updated } = await api('PATCH', '/admin/v1/agent-groups/models', payload);
+      groupOpen.value = false;
+      await refresh();
+      notify(tr('已更新 {count} 个智能体的默认模型', { count: updated }));
+    });
+  } finally {
+    groupSaving.value = false;
   }
 }
 async function rotate(a) {
@@ -194,11 +276,13 @@ async function edit(a = null) {
   feedback.value = '';
   await run(async () => {
     data.value = await api('GET', '/admin/v1/agents');
+    if (a) a = data.value.agents.find((agent) => agent.id === a.id) || a;
     editing.value = a?.id || null;
     Object.assign(
       form,
       {
         name: '',
+        group_name: groupFilter.value || '',
         slug: '',
         description: '',
         version: data.value.default_version,
@@ -277,7 +361,7 @@ async function saveAgent() {
     return;
   }
   const payload = {};
-  for (const key of ['name', 'slug', 'description', 'version', 'system_prompt'])
+  for (const key of ['name', 'slug', 'description', 'version', 'system_prompt', 'group_name'])
     payload[key] = form[key].trim();
   for (const key of ['documentationUrl', 'iconUrl', 'default_model_id', 'default_vision_model_id'])
     payload[key] = form[key]?.trim() || null;
@@ -355,7 +439,12 @@ function manageSkills() {
           <option value="anonymous">{{ tr('免鉴权（内网使用）') }}</option>
         </select>
         <label class="row">
-          <input id="a2a-sse-keepalive" v-model="keepalive" type="checkbox" />
+          <input
+            id="a2a-sse-keepalive"
+            v-model="keepalive"
+            type="checkbox"
+            :disabled="loading || !!error"
+          />
           {{ tr('A2A 流式保活') }}
         </label>
         <HelpTip
@@ -385,11 +474,27 @@ function manageSkills() {
           <UiIcon name="plus" :size="15" />{{ tr('新建智能体') }}
         </button>
       </header>
+      <div class="card-body row">
+        <label for="agent-group-filter">{{ tr('分组') }}</label>
+        <select id="agent-group-filter" v-model="groupFilter">
+          <option :value="null">{{ tr('所有分组') }}</option>
+          <option value="">{{ tr('未分组') }}</option>
+          <option v-for="group in groups" :key="group" :value="group">{{ group }}</option>
+        </select>
+        <button
+          v-if="groupFilter !== null && visibleAgents.length"
+          id="agent-group-models"
+          @click="editGroupModels"
+        >
+          {{ tr('批量设置模型') }}
+        </button>
+      </div>
       <div class="table-wrap">
-        <table v-if="data.agents.length">
+        <table v-if="visibleAgents.length">
           <thead>
             <tr>
               <th>{{ tr('名称 / 介绍') }}</th>
+              <th>{{ tr('分组') }}</th>
               <th>{{ tr('访问路径') }}</th>
               <th>Skills</th>
               <th>{{ tr('主模型') }}</th>
@@ -399,11 +504,12 @@ function manageSkills() {
             </tr>
           </thead>
           <tbody id="agent-definitions">
-            <tr v-for="a in data.agents" :key="a.id">
+            <tr v-for="a in visibleAgents" :key="a.id">
               <td>
                 <strong>{{ a.name }}</strong>
                 <p>{{ a.description }}</p>
               </td>
+              <td>{{ a.group_name || tr('未分组') }}</td>
               <td>
                 <code>/agent/{{ a.slug }}/</code>
               </td>
@@ -428,6 +534,7 @@ function manageSkills() {
             </tr>
           </tbody>
         </table>
+        <div v-else-if="groupFilter !== null" class="empty-state">{{ tr('此组暂无智能体') }}</div>
         <div v-else class="empty-state">
           <UiIcon name="access" :size="28" /><strong>{{
             loading ? tr('正在读取…') : tr('创建你的第一个智能体')
@@ -478,6 +585,20 @@ function manageSkills() {
                 step="1"
               />
             </div>
+            <div class="field">
+              <div class="heading-line">
+                <label for="sa-concurrency">{{ tr('执行并发上限') }}</label>
+                <HelpTip :text="taskLimitHelp" />
+              </div>
+              <input
+                id="sa-concurrency"
+                v-model="account.max_concurrent_tasks"
+                type="number"
+                min="0"
+                max="2147483647"
+                step="1"
+              />
+            </div>
             <div id="sa-scopes" class="checks full">
               <label v-for="scope in scopes" :key="scope" class="check"
                 ><input v-model="account.scopes" type="checkbox" :value="scope" /><code>{{
@@ -511,6 +632,7 @@ function manageSkills() {
               <th>{{ tr('状态') }}</th>
               <th>{{ tr('到期时间') }}</th>
               <th>{{ tr('最近使用') }}</th>
+              <th>{{ tr('执行并发上限') }}</th>
               <th>{{ tr('操作') }}</th>
             </tr>
           </thead>
@@ -535,9 +657,11 @@ function manageSkills() {
               </td>
               <td>{{ date(a.expires_at) }}</td>
               <td>{{ a.last_used_at ? date(a.last_used_at) : tr('尚未使用') }}</td>
+              <td>{{ a.max_concurrent_tasks || tr('跟随全局') }}</td>
               <td>
                 <div class="row">
-                  <button @click="rotate(a)">{{ tr('更换凭据') }}</button
+                  <button @click="editLimit(a)">{{ tr('设置并发') }}</button
+                  ><button @click="rotate(a)">{{ tr('更换凭据') }}</button
                   ><button @click="toggle(a)">{{ a.enabled ? tr('停用') : tr('启用') }}</button
                   ><button class="danger" @click="remove(a)">{{ tr('删除') }}</button>
                 </div>
@@ -548,6 +672,75 @@ function manageSkills() {
         <div v-else class="empty-state">{{ tr('暂无服务账号') }}</div>
       </div>
     </section>
+    <UiModal id="service-limit" v-model="limitOpen" :title="tr('设置并发')">
+      <form v-if="accountLimit" class="stack" @submit.prevent="saveLimit">
+        <strong>{{ accountLimit.name }}</strong>
+        <div class="field">
+          <div class="heading-line">
+            <label for="service-limit-value">{{ tr('执行并发上限') }}</label>
+            <HelpTip :text="taskLimitHelp" />
+          </div>
+          <input
+            id="service-limit-value"
+            v-model="accountLimit.max_concurrent_tasks"
+            type="number"
+            min="0"
+            max="2147483647"
+            step="1"
+            required
+          />
+        </div>
+        <div class="row end">
+          <button type="button" @click="limitOpen = false">{{ tr('取消') }}</button>
+          <button class="primary" :disabled="limitSaving">{{ tr('保存') }}</button>
+        </div>
+      </form>
+    </UiModal>
+    <UiModal v-if="groupOpen" id="group-models" v-model="groupOpen" :title="tr('批量设置模型')">
+      <form class="stack" @submit.prevent="saveGroupModels">
+        <p>
+          {{
+            tr('为「{group}」中的 {count} 个智能体设置默认模型。新任务使用新设置。', {
+              group: groupModels.group_name || tr('未分组'),
+              count: visibleAgents.length,
+            })
+          }}
+        </p>
+        <div class="field">
+          <label for="group-main-model">{{ tr('默认主模型') }}</label>
+          <select id="group-main-model" v-model="groupModels.default_model_id">
+            <option value="keep">{{ tr('保持各自设置') }}</option>
+            <option value="">{{ tr('跟随平台默认模型') }}</option>
+            <option v-for="m in data.models" :key="m.id" :value="m.id">
+              {{ m.provider }} / {{ m.name }}
+            </option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="group-vision-model">{{ tr('默认视觉模型') }}</label>
+          <select id="group-vision-model" v-model="groupModels.default_vision_model_id">
+            <option value="keep">{{ tr('保持各自设置') }}</option>
+            <option value="">{{ tr('自动选择视觉模型') }}</option>
+            <option v-for="m in visionModels" :key="m.id" :value="m.id">
+              {{ m.provider }} / {{ m.name }}
+            </option>
+          </select>
+        </div>
+        <div class="row end">
+          <button type="button" @click="groupOpen = false">{{ tr('取消') }}</button>
+          <button
+            class="primary"
+            :disabled="
+              groupSaving ||
+              (groupModels.default_model_id === 'keep' &&
+                groupModels.default_vision_model_id === 'keep')
+            "
+          >
+            {{ tr('应用到整组') }}
+          </button>
+        </div>
+      </form>
+    </UiModal>
     <UiModal id="service-secret" v-model="secretOpen" :title="secretTitle" @closed="clearSecret"
       ><template #help
         ><HelpTip
@@ -651,6 +844,20 @@ function manageSkills() {
               :disabled="saving"
             />{{ tr('启用智能体') }}</label
           >
+          <div class="field full">
+            <label for="agent-definition-group">{{ tr('分组') }}</label>
+            <input
+              id="agent-definition-group"
+              v-model="form.group_name"
+              list="agent-groups"
+              maxlength="80"
+              :placeholder="tr('输入新分组或选择已有分组')"
+              :disabled="saving"
+            />
+            <datalist id="agent-groups">
+              <option v-for="group in groups" :key="group" :value="group" />
+            </datalist>
+          </div>
           <div class="field">
             <label for="agent-definition-model">{{ tr('默认主模型') }}</label
             ><select id="agent-definition-model" v-model="form.default_model_id" :disabled="saving">

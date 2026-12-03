@@ -94,6 +94,23 @@ def test_cluster_tasks_keep_live_owners_and_share_file_volume(cluster):
             eventually(lambda: second.task_service.get(principal, queued["id"]), lambda row: row["status"] == "completed")
 
 
+def test_cluster_service_account_limit_shared_by_replicas(cluster):
+    a, b, entered, finish, _ = cluster
+    first, second = a.state.task_service, b.state.task_service
+    identities = a.state.identity_store
+    primary = identities.create("test-primary", sorted(SCOPES), max_concurrent_tasks=1)
+    other = identities.create("test-other", sorted(SCOPES))
+    with TestClient(a), TestClient(b):
+        first.submit(primary, {"prompt": "hold"}, source="a2a")
+        assert entered.wait(15)
+        blocked = second.submit(primary, {"prompt": "same account"}, source="mcp")["id"]
+        eligible = second.submit(other, {"prompt": "other account"}, source="a2a")["id"]
+        eventually(lambda: second.get(other, eligible), lambda row: row["status"] == "completed")
+        assert first.get(primary, blocked)["status"] == "queued"
+        finish.set()
+        eventually(lambda: first.get(primary, blocked), lambda row: row["status"] == "completed")
+
+
 def test_cluster_run_sse_cancel_and_workspace_cleanup_cross_replicas(cluster):
     a, b, entered, finish, _ = cluster
     first, second = (app.state.agent_service for app in (a, b))
