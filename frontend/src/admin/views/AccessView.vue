@@ -439,7 +439,12 @@ function manageSkills() {
           <option value="anonymous">{{ tr('免鉴权（内网使用）') }}</option>
         </select>
         <label class="row">
-          <input id="a2a-sse-keepalive" v-model="keepalive" type="checkbox" />
+          <input
+            id="a2a-sse-keepalive"
+            v-model="keepalive"
+            type="checkbox"
+            :disabled="loading || !!error"
+          />
           {{ tr('A2A 流式保活') }}
         </label>
         <HelpTip
