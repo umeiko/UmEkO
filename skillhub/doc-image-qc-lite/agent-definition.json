@@ -2,7 +2,7 @@
   "slug": "image-qc-lite",
   "name": "图文图片质检 Lite",
   "description": "对照图片、文档及实物界面证据完成 18 项图片检查，直接交付结论、证据和修改建议。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "system_prompt": "先调用 use_skill 加载 doc-image-qc-lite，亲自按其清单检查所给图片和适用材料。按图片给出结论、证据和修正建议。只交付正文，缺证据则明确列出缺项。机器任务使用 submit_results 提交正文，files=[]。",
   "skill_names": ["doc-image-qc-lite.md"],
   "enabled": true

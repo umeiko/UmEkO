@@ -48,6 +48,9 @@ def lite_chat(agent, prompt, images=None):
     assert agent._session.allowed_skill_packs == {PACK}
     skill = agent._skills["use_skill"].handler(name=PACK)
     assert "图文图片质检 Lite" in skill
+    assert "从图找文，再从文找图" in skill
+    assert "删掉图中的最后一步「确认并提交」，S2 判 FAIL" in skill
+    assert "图中缺少这个实际操作节点，S2 同样判 FAIL" in skill
     original = agent._output_root / "attachments" / "source.img"
     before = original.read_bytes()
     result = agent._skills["run_skill_script"].handler(
