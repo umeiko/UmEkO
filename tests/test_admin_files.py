@@ -5,10 +5,12 @@ import io
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from umeko import archives
 from umeko.config import ModelConfig, Settings
@@ -43,8 +45,38 @@ def files_admin(tmp_path, monkeypatch, request):
 @pytest.fixture
 def object_store(monkeypatch):
     payloads = {"releases/native.bin": b"fixture binary", "releases/unapproved.bin": b"fixture alternative"}
+    modified = "2026-01-02T03:04:05.000Z"
 
     class FixtureObjects:
+        prefix = "software"
+
+        def list_folder(self, folder, marker, limit):
+            prefix = folder + "/" if folder else ""
+            leaves = {}
+            for key, body in payloads.items():
+                if key.startswith(prefix):
+                    segment, nested, _ = key.removeprefix(prefix).partition("/")
+                    path = prefix + segment + nested
+                    leaves[path] = None if nested else body
+            keys = sorted(key for key in leaves if marker is None or key > marker)
+            page = keys[:limit]
+            return SimpleNamespace(
+                contents=[SimpleNamespace(key=f"{self.prefix}/{key}", size=len(leaves[key]), lastModified=modified)
+                          for key in page if leaves[key] is not None],
+                commonPrefixs=[SimpleNamespace(prefix=f"{self.prefix}/{key}") for key in page if leaves[key] is None],
+                is_truncated=len(keys) > len(page), next_marker=None,
+            )
+
+        @staticmethod
+        def metadata(key):
+            if key not in payloads:
+                raise CheckpointError("missing object")
+            return SimpleNamespace(contentLength=len(payloads[key]), lastModified=modified)
+
+        @staticmethod
+        def read_prefix(key, limit):
+            return payloads[key][:limit]
+
         @staticmethod
         def read(key, target, limit):
             if key not in payloads:
@@ -60,6 +92,55 @@ def object_store(monkeypatch):
 
     monkeypatch.setattr(admin_files.ObsObjects, "configured", staticmethod(configured))
     return payloads
+
+
+def test_filebed_browse_and_preview_are_read_only(files_admin, object_store):
+    client, _, service, _, prefix = files_admin
+    url = prefix + "/admin/v1/server-files"
+    object_store.update({
+        "releases/page.html": b"<b>source only</b>\n",
+        "releases/long.log": b"a" * (64 * 1024 - 1) + "汉字".encode(),
+        "releases/fake.png": b"not an image",
+        "releases/large.png": b"0" * (8 * 1024 * 1024 + 1),
+        "approved.json": b"{\"binaries\":[]}",
+        "releases/empty.txt": b"",
+    })
+    with io.BytesIO() as image:
+        Image.new("RGB", (8, 8), (101, 163, 94)).save(image, format="PNG")
+        object_store["releases/sample.png"] = image.getvalue()
+    object_store.update({f"many/{i:03}.txt": b"x" for i in range(101)})
+    with client:
+        assert client.get(url + "/obs").status_code == 401
+        assert client.get(url + "/obs/preview", params={"key": "releases/page.html"}).status_code == 401
+        _login(client, prefix)
+        folders = client.get(url + "/obs").raise_for_status().json()
+        assert [item["key"] for item in folders["entries"]] == ["many", "releases"]
+        assert client.get(url + "/obs", params={"folder": "../elsewhere"}).status_code == 400
+        page = client.get(url + "/obs", params={"folder": "many"}).raise_for_status().json()
+        assert len(page["entries"]) == 100
+        params = {"folder": "many", "cursor": page["next_cursor"]}
+        next_page = client.get(url + "/obs", params=params).raise_for_status().json()
+        assert [item["key"] for item in next_page["entries"]] == ["many/100.txt"]
+        assert next_page["next_cursor"] is None
+        assert client.get(url + "/obs", params={**params, "folder": "releases"}).status_code == 400
+
+        def preview(name):
+            response = client.get(url + "/obs/preview", params={"key": "releases/" + name}).raise_for_status()
+            assert response.headers["cache-control"] == "no-store"
+            return response.json()
+
+        text = preview("page.html")
+        assert text["kind"] == "text" and text["content"] == "<b>source only</b>\n"
+        assert preview("empty.txt")["content"] == ""
+        long_text = preview("long.log")
+        assert long_text["truncated"] and long_text["content"] == "a" * (64 * 1024 - 1)
+        raster = preview("sample.png")
+        assert raster["kind"] == "image" and raster["content"].startswith("data:image/png;base64,")
+        assert preview("large.png")["reason"] == "too_large"
+        assert preview("fake.png")["reason"] == "invalid_content"
+        assert preview("native.bin")["reason"] == "unsupported"
+        assert client.get(url + "/obs/preview", params={"key": "approved.json"}).status_code == 403
+        assert not (service.data_root / "ops-files").exists()
 
 
 def _login(client, prefix):

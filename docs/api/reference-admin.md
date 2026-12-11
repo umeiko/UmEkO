@@ -2,7 +2,7 @@
 
 > 自动生成：请修改源码或生成器，不直接编辑本文件。
 
-共 **85** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
+共 **87** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
 
 路径为应用内部路由；带前缀部署时在公共 URL 前加 `UMEKO_ADMIN_BASE_PATH`。认证与操作行为来自运行时管理契约。
 
@@ -22,6 +22,8 @@
 | PATCH | `/admin/v1/resources/workspace-cleanup` | 设置工作区自动清理 |
 | GET | `/admin/v1/server-files` | 浏览服务器运维文件 |
 | GET | `/admin/v1/server-files/download` | 下载运维文件 |
+| GET | `/admin/v1/server-files/obs` | 浏览文件床目录 |
+| GET | `/admin/v1/server-files/obs/preview` | 预览文件床对象 |
 | POST | `/admin/v1/server-files/operation` | 复制、移动或新建运维文件夹 |
 | POST | `/admin/v1/server-files/import-obs` | 从运维 OBS 文件床导入 |
 | POST | `/admin/v1/server-files/sevenzip` | 启用已批准的 7-Zip |
@@ -249,6 +251,45 @@ expired 仅清理已到期工作区，idle 也清理未到期的空闲工作区�
 | 响应码 | 内容 |
 | --- | --- |
 | 200 | Successful Response |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/server-files/obs
+
+浏览文件床目录
+
+认证：`umeko_admin` Cookie。
+
+使用可选 folder 浏览配置的 OBS 前缀。空路径表示文件床根目录。每页最多 100 项，下一页使用 next_cursor。需要 OBS 对象列举权限。
+
+| 参数 | 位置 | 必填 | 类型与约束 |
+| --- | --- | --- | --- |
+| `folder` | query | 否 | `{"default": "", "maxLength": 1024, "title": "Folder", "type": "string"}` |
+| `cursor` | query | 否 | `{"anyOf": [{"maxLength": 1024, "type": "string"}, {"type": "null"}], "title": "Cursor"}` |
+| `instance` | query | 否 | `{"anyOf": [{"pattern": "^[0-9a-f]{32}$", "type": "string"}, {"type": "null"}], "title": "Instance"}` |
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: ObsFileListing |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/server-files/obs/preview
+
+预览文件床对象
+
+认证：`umeko_admin` Cookie。
+
+按相对 key 读取。文本返回前 64 KiB，HTML 和 SVG 按文本处理。常见图片返回限尺寸预览。超过上限或不支持内容预览的对象返回元数据。预览不会写入服务器运维目录。
+
+| 参数 | 位置 | 必填 | 类型与约束 |
+| --- | --- | --- | --- |
+| `key` | query | 是 | `{"maxLength": 1024, "minLength": 1, "title": "Key", "type": "string"}` |
+| `instance` | query | 否 | `{"anyOf": [{"pattern": "^[0-9a-f]{32}$", "type": "string"}, {"type": "null"}], "title": "Instance"}` |
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: ObsFilePreview |
 | 422 | application/json: HTTPValidationError |
 | 401 | 未登录、会话失效或不是管理员。 |
 

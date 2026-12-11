@@ -60,6 +60,43 @@ async function checkServerFiles(page, context, adminBase) {
   await panel.getByRole('button', { name: '打开目录 releases' }).waitFor();
   return href.href;
 }
+async function checkFilebedPreview(page, context, adminBase, prefix) {
+  const api = adminBase + '/admin/v1/server-files';
+  await page.locator('#tab-server-files').click();
+  await page.getByRole('button', { name: '从文件床拉取' }).click();
+  const dialog = page.getByRole('dialog').filter({ hasText: '文件床浏览与预览' });
+  await dialog.getByRole('button', { name: '打开目录 releases' }).click();
+  await dialog.getByRole('button', { name: /sample.png/ }).click();
+  const sample = dialog.getByRole('img', { name: 'releases/sample.png' });
+  await sample.waitFor();
+  assert.equal(await sample.evaluate((image) => image.decode().then(() => image.naturalWidth)), 96);
+  await dialog.getByRole('button', { name: /readme.html/ }).click();
+  await dialog.locator('pre').waitFor();
+  assert.equal(await dialog.locator('pre').textContent(), '<b>Release notes</b>\n');
+  assert.equal(await dialog.locator('pre b').count(), 0);
+  const before = await (await context.request.get(api)).json();
+  assert.ok(!before.entries.some((item) => item.name === 'readme.html'));
+  await screenshot(page, 'admin-obs-preview', prefix);
+  const imported = page.waitForResponse((r) => r.url() === api + '/import-obs');
+  await dialog.getByRole('button', { name: '拉取到当前目录' }).click();
+  assert.equal((await imported).status(), 204);
+  const panel = page.locator('#page-server-files');
+  await panel.getByRole('button', { name: 'readme.html', exact: true }).waitFor();
+  const known = new URL(api + '/obs/preview');
+  known.searchParams.set('key', 'releases/readme.html');
+  await page.route(api + '/obs?*', (route) =>
+    route.fulfill({ status: 502, json: { detail: '文件床目录读取失败，请核对 OBS 列举权限' } }),
+  );
+  await page.getByRole('button', { name: '从文件床拉取' }).click();
+  await dialog.getByRole('alert').waitFor();
+  await dialog.locator('#obs-key').fill('releases/readme.html');
+  await dialog.getByRole('button', { name: '预览', exact: true }).click();
+  await dialog.locator('pre').waitFor();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.locator('#l-user').waitFor();
+  assert.equal((await context.request.get(known.href)).status(), 401);
+}
 const freePort = () =>
   new Promise((resolve) => {
     const server = createServer();
@@ -1024,6 +1061,7 @@ try {
         '--public-url',
         publicBase,
         ...(process.env.UMEKO_UI_FOCUS === 'guide' ? ['--configure-public-url'] : []),
+        ...(process.env.UMEKO_UI_FOCUS === 'obs-preview' ? ['--filebed-fixture'] : []),
       ],
       {
         cwd: root,
@@ -1220,6 +1258,14 @@ try {
       );
       const adminCookie = (await context.cookies()).find((c) => c.name === 'umeko_admin');
       assert.equal(adminCookie.path, adminPrefix || '/');
+      if (process.env.UMEKO_UI_FOCUS === 'obs-preview') {
+        await checkFilebedPreview(page, context, adminBase, prefix);
+        assert.deepEqual(errors, []);
+        console.log(
+          `Passed filebed preview: ${adminPrefix || '/'} (folders, text, image, import, logout)`,
+        );
+        continue;
+      }
       if (process.env.UMEKO_UI_FOCUS === 'server-files') {
         const downloadUrl = await checkServerFiles(page, context, adminBase);
         await screenshot(page, 'admin-server-files', prefix);

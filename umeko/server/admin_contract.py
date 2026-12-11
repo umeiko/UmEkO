@@ -22,6 +22,16 @@ OPERATIONS = {
         "导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。",
     ),
     "download_server_file": ("下载运维文件", "按相对 path 下载当前实例运维目录中的普通文件，响应为附件。"),
+    "list_filebed_objects": (
+        "浏览文件床目录",
+        "使用可选 folder 浏览配置的 OBS 前缀。空路径表示文件床根目录。"
+        "每页最多 100 项，下一页使用 next_cursor。需要 OBS 对象列举权限。",
+    ),
+    "preview_filebed_object": (
+        "预览文件床对象",
+        "按相对 key 读取。文本返回前 64 KiB，HTML 和 SVG 按文本处理。常见图片返回限尺寸预览。"
+        "超过上限或不支持内容预览的对象返回元数据。预览不会写入服务器运维目录。",
+    ),
     "operate_server_file": (
         "复制、移动或新建运维文件夹",
         "operation 支持 cp、mv、mkdir。路径相对运维根，目标为完整相对路径，已有目标返回 409。"

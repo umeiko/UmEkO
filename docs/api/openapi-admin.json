@@ -505,6 +505,154 @@
         "title": "InstallSevenZip",
         "type": "object"
       },
+      "ObsFileEntry": {
+        "properties": {
+          "directory": {
+            "title": "Directory",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "directory"
+        ],
+        "title": "ObsFileEntry",
+        "type": "object"
+      },
+      "ObsFileListing": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ObsFileEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "folder",
+          "entries"
+        ],
+        "title": "ObsFileListing",
+        "type": "object"
+      },
+      "ObsFilePreview": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "default": "metadata",
+            "enum": [
+              "text",
+              "image",
+              "metadata"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unsupported",
+                  "too_large",
+                  "invalid_content"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "size"
+        ],
+        "title": "ObsFilePreview",
+        "type": "object"
+      },
       "ObsImport": {
         "additionalProperties": false,
         "properties": {
@@ -3337,6 +3485,167 @@
         ],
         "x-umeko-automatic-retry": false,
         "x-umeko-mutating": true
+      }
+    },
+    "/admin/v1/server-files/obs": {
+      "get": {
+        "description": "使用可选 folder 浏览配置的 OBS 前缀。空路径表示文件床根目录。每页最多 100 项，下一页使用 next_cursor。需要 OBS 对象列举权限。",
+        "operationId": "list_filebed_objects_admin_v1_server_files_obs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 1024,
+              "title": "Folder",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "instance",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Instance"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObsFileListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "浏览文件床目录",
+        "tags": [
+          "server files"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": false
+      }
+    },
+    "/admin/v1/server-files/obs/preview": {
+      "get": {
+        "description": "按相对 key 读取。文本返回前 64 KiB，HTML 和 SVG 按文本处理。常见图片返回限尺寸预览。超过上限或不支持内容预览的对象返回元数据。预览不会写入服务器运维目录。",
+        "operationId": "preview_filebed_object_admin_v1_server_files_obs_preview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "instance",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Instance"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObsFilePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "预览文件床对象",
+        "tags": [
+          "server files"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": false
       }
     },
     "/admin/v1/server-files/operation": {

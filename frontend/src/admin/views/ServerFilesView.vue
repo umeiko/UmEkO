@@ -5,6 +5,7 @@ import { appUrl, bytes } from '../../shared/api.js';
 import UiIcon from '../../shared/UiIcon.vue';
 import HelpTip from '../../shared/HelpTip.vue';
 import { api, ask, notify } from '../state.js';
+import ObsFileBrowser from '../components/ObsFileBrowser.vue';
 
 const { tr, date } = useAdminI18n();
 const endpoint = '/admin/v1/server-files';
@@ -12,6 +13,7 @@ const listing = ref(null);
 const selected = ref(null);
 const busy = ref(false);
 const error = ref('');
+const browseObs = ref(false);
 const cwd = computed(() => listing.value?.cwd ?? '');
 const parent = computed(() => cwd.value.split('/').slice(0, -1).join('/'));
 const here = (name) => [cwd.value, name].filter(Boolean).join('/');
@@ -88,19 +90,9 @@ async function newFolder() {
   }
 }
 
-async function importObject() {
-  const values = await ask(tr('从文件床拉取'), [
-    { name: 'key', label: tr('OBS 对象相对路径'), required: true },
-    { name: 'filename', label: tr('本地文件名（留空沿用原名）') },
-  ]);
-  if (values) {
-    const key = values.key.trim();
-    await mutate(
-      '/import-obs',
-      { key, path: here(values.filename.trim() || key.split('/').at(-1)) },
-      '文件已下载到服务器',
-    );
-  }
+function obsImported() {
+  notify(tr('文件已下载到服务器'));
+  void navigate(cwd.value);
 }
 
 async function install() {
@@ -124,7 +116,7 @@ onMounted(refresh);
       </button>
       <button :disabled="busy" @click="refresh">{{ tr('刷新') }}</button>
       <button :disabled="!listing || busy" @click="newFolder">{{ tr('新建文件夹') }}</button>
-      <button :disabled="!listing?.obs_import || busy" @click="importObject">
+      <button :disabled="!listing?.obs_import || busy" @click="browseObs = true">
         {{ tr('从文件床拉取') }}
       </button>
       <HelpTip :text="tr('文件床由部署方配置，路径相对于指定的 OBS 前缀。')" />
@@ -198,6 +190,12 @@ onMounted(refresh);
       <p v-else class="empty">{{ tr('此目录暂无文件') }}</p>
     </template>
   </section>
+  <ObsFileBrowser
+    v-model="browseObs"
+    :instance="listing?.instance"
+    :destination="cwd"
+    @imported="obsImported"
+  />
 </template>
 
 <style scoped>

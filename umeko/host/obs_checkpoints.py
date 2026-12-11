@@ -1,7 +1,7 @@
 """OBS checkpoint primitives for instance-local execution (not a filesystem)."""
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 import hashlib
 from io import BytesIO
@@ -230,14 +230,34 @@ class ObsObjects:
     def put(self, key, source):
         self._ok(self.client.putFile(self.bucket, f"{self.prefix}/{key}", str(source)), "upload")
 
-    def read(self, key, target, limit):
-        result = self.client.getObject(self.bucket, f"{self.prefix}/{key}", loadStreamInMemory=False)
+    def list_folder(self, folder, marker, limit):
+        prefix = f"{self.prefix}/"
+        result = self.client.listObjects(
+            self.bucket, prefix=prefix + (f"{folder}/" if folder else ""),
+            marker=prefix + marker if marker else None, max_keys=limit, delimiter="/",
+        )
+        self._ok(result, "list")
+        return result.body
+
+    def metadata(self, key):
+        result = self.client.getObjectMetadata(self.bucket, f"{self.prefix}/{key}")
+        self._ok(result, "metadata")
+        return result.body
+
+    def _stream(self, key, **options):
+        result = self.client.getObject(self.bucket, f"{self.prefix}/{key}", loadStreamInMemory=False, **options)
         self._ok(result, "download")
-        stream = result.body.response
-        try:
+        return result.body.response
+
+    def read(self, key, target, limit):
+        with closing(self._stream(key)) as stream:
             _copy_bounded(stream, target, limit)
-        finally:
-            stream.close()
+
+    def read_prefix(self, key, limit):
+        from obs import GetObjectHeader
+
+        with closing(self._stream(key, headers=GetObjectHeader(range=f"0-{limit - 1}"))) as stream:
+            return stream.read(limit)
 
 
 class Checkpoints:

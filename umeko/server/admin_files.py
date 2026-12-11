@@ -1,5 +1,6 @@
 """Administrator access to the deployment's dedicated file staging directory."""
 
+import codecs
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
@@ -22,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from umeko.file_operations import bounded_path, is_link, operate_files
 from umeko.host.obs_checkpoints import CheckpointError, ObsObjects
+from umeko.images import ImageInputError, image_data_url
 from umeko.sevenzip_runtime import install_seven_zip, managed_seven_zip, seven_zip_release_root
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,14 @@ _INVALID_NAME = re.compile(r'[\x00-\x1f\\:<>|"*?]')
 _MAX_IMPORT = 128 * 1024 * 1024
 _MAX_BINARY = 64 * 1024 * 1024
 _MAX_APPROVAL = 64 * 1024
+_MAX_TEXT_PREVIEW = 64 * 1024
+_MAX_IMAGE_PREVIEW = 8 * 1024 * 1024
+_OBS_PAGE_SIZE = 100
+_TEXT_SUFFIXES = {
+    ".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+    ".log", ".xml", ".html", ".htm", ".svg", ".mmd", ".drawio",
+}
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 _INSTANCE_CHANGED = "请求命中了另一实例，请刷新文件管理后重试"
 _PRIVATE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
@@ -52,6 +62,30 @@ class FileListing(BaseModel):
     obs_import: bool
     sevenzip_install: bool
     sevenzip_active: bool
+
+
+class ObsFileEntry(BaseModel):
+    key: str
+    name: str
+    directory: bool
+    size: int | None = None
+    modified: str | None = None
+
+
+class ObsFileListing(BaseModel):
+    folder: str
+    entries: list[ObsFileEntry]
+    next_cursor: str | None = None
+
+
+class ObsFilePreview(BaseModel):
+    key: str
+    size: int
+    modified: str | None = None
+    kind: Literal["text", "image", "metadata"] = "metadata"
+    content: str | None = None
+    truncated: bool = False
+    reason: Literal["unsupported", "too_large", "invalid_content"] | None = None
 
 
 class FileOperation(BaseModel):
@@ -144,12 +178,114 @@ def _objects(bucket: str, prefix: str) -> ObsObjects:
         raise HTTPException(503, "文件床配置不可用，请检查 OBS 配置") from exc
 
 
+def _check_object_key(key: str, approval: str) -> str:
+    relative = _relative(key)
+    if relative == approval:
+        raise HTTPException(403, "该对象由文件床发布者维护")
+    return relative
+
+
+def _entry_key(name: str, namespace: str, folder_prefix: str, approval: str) -> str | None:
+    key = name.removeprefix(namespace).removesuffix("/")
+    if key == approval or not name.startswith(folder_prefix) or not name.removeprefix(folder_prefix).removesuffix("/"):
+        return None
+    try:
+        _relative(key)
+    except ValueError:
+        key = None
+    return key
+
+
+def _browse_objects(objects: ObsObjects, folder: str, cursor: str | None, approval: str) -> ObsFileListing:
+    if folder:
+        _relative(folder)
+    relative_prefix = f"{folder}/" if folder else ""
+    if cursor and not cursor.startswith(relative_prefix):
+        raise ValueError("分页游标与当前目录不匹配")
+    body = objects.list_folder(folder, cursor, _OBS_PAGE_SIZE)
+    namespace = objects.prefix + "/"
+    folder_prefix = namespace + relative_prefix
+    raw_keys = []
+    entries = []
+    for item in body.commonPrefixs or []:
+        raw_keys.append(item.prefix)
+        key = _entry_key(item.prefix, namespace, folder_prefix, approval)
+        if key is not None and "/" not in key.removeprefix(relative_prefix):
+            entries.append(ObsFileEntry(key=key, name=key.rsplit("/", 1)[-1], directory=True))
+    for item in body.contents or []:
+        raw_keys.append(item.key)
+        key = _entry_key(item.key, namespace, folder_prefix, approval)
+        if key is not None and not item.key.endswith("/") and "/" not in key.removeprefix(relative_prefix):
+            entries.append(ObsFileEntry(key=key, name=key.rsplit("/", 1)[-1], directory=False,
+                                        size=item.size, modified=item.lastModified))
+    marker = body.next_marker or max(raw_keys, default="")
+    next_cursor = None
+    if body.is_truncated and marker.startswith(folder_prefix):
+        candidate = marker.removeprefix(namespace)
+        if candidate > (cursor or ""):
+            next_cursor = candidate
+    entries.sort(key=lambda entry: (not entry.directory, entry.name.casefold(), entry.name))
+    return ObsFileListing(folder=folder, entries=entries, next_cursor=next_cursor)
+
+
+def _preview_text(objects: ObsObjects, view: ObsFilePreview) -> None:
+    size = min(view.size, _MAX_TEXT_PREVIEW)
+    raw = objects.read_prefix(view.key, size) if size else b""
+    try:
+        view.truncated = len(raw) < view.size
+        text = codecs.getincrementaldecoder("utf-8-sig")().decode(raw, final=not view.truncated)
+        if any(ord(char) < 32 and char not in "\n\r\t" for char in text):
+            raise ValueError("binary content")
+    except ValueError:
+        view.reason = "invalid_content"
+    else:
+        view.kind = "text"
+        view.content = text
+
+
+def _preview_image(objects: ObsObjects, view: ObsFilePreview) -> None:
+    if view.size > _MAX_IMAGE_PREVIEW:
+        view.reason = "too_large"
+    else:
+        with tempfile.TemporaryDirectory(prefix="umeko-obs-preview-") as temporary:
+            source = Path(temporary) / "image"
+            with source.open("xb") as stream:
+                objects.read(view.key, stream, _MAX_IMAGE_PREVIEW)
+            try:
+                view.content = image_data_url(source)
+            except ImageInputError:
+                view.reason = "invalid_content"
+            else:
+                view.kind = "image"
+
+
+def _preview_object(objects: ObsObjects, key: str) -> ObsFilePreview:
+    metadata = objects.metadata(key)
+    view = ObsFilePreview(key=key, size=metadata.contentLength, modified=metadata.lastModified)
+    suffix = Path(key).suffix.lower()
+    if suffix in _TEXT_SUFFIXES:
+        _preview_text(objects, view)
+    elif suffix in _IMAGE_SUFFIXES:
+        _preview_image(objects, view)
+    else:
+        view.reason = "unsupported"
+    return view
+
+
+@contextmanager
+def _obs_read(message: str):
+    try:
+        yield
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (CheckpointError, OSError) as exc:
+        raise HTTPException(502, message) from exc
+
+
 def _import_object(root: Path, payload: ObsImport) -> None:
     bucket, prefix, approval = _source_config()
-    key = _relative(payload.key)
+    key = _check_object_key(payload.key, approval)
     target = _path(root, payload.path)
-    if key == approval:
-        raise HTTPException(403, "该对象由文件床发布者维护")
     if target.exists():
         raise FileExistsError(payload.path)
     if not target.parent.is_dir():
@@ -228,10 +364,13 @@ def mount_admin_files(app, service) -> None:
     instance = uuid4().hex
     mutex = RLock()
 
-    @contextmanager
-    def locked(expected: str | None):
+    def check_instance(expected: str | None) -> None:
         if expected is not None and expected != instance:
             raise HTTPException(409, _INSTANCE_CHANGED)
+
+    @contextmanager
+    def locked(expected: str | None):
+        check_instance(expected)
         cluster_lock = service.replicas.lock("admin-files") if service.replicas else nullcontext()
         try:
             with mutex, cluster_lock:
@@ -286,6 +425,29 @@ def mount_admin_files(app, service) -> None:
             _regular(source)
             return FileResponse(source, filename=source.name, media_type="application/octet-stream",
                                 headers=_PRIVATE_HEADERS)
+
+    @app.get(route + "/obs", response_model=ObsFileListing, tags=tags)
+    def list_filebed_objects(
+        response: Response, folder: str = Query("", max_length=1024), cursor: str | None = Query(None, max_length=1024),
+        instance_id: InstanceId | None = Query(None, alias="instance"),
+    ):
+        check_instance(instance_id)
+        bucket, prefix, approval = _source_config()
+        with _obs_read("文件床目录读取失败，请核对 OBS 列举权限"):
+            listing = _browse_objects(_objects(bucket, prefix), folder, cursor, approval)
+        response.headers.update(_PRIVATE_HEADERS)
+        return listing
+
+    @app.get(route + "/obs/preview", response_model=ObsFilePreview, tags=tags)
+    def preview_filebed_object(
+        response: Response, key: RelativePath, instance_id: InstanceId | None = Query(None, alias="instance"),
+    ):
+        check_instance(instance_id)
+        bucket, prefix, approval = _source_config()
+        with _obs_read("文件床预览失败，请核对对象和读取权限"):
+            preview = _preview_object(_objects(bucket, prefix), _check_object_key(key, approval))
+        response.headers.update(_PRIVATE_HEADERS)
+        return preview
 
     @app.post(route + "/operation", tags=tags, status_code=204, dependencies=json_only)
     def operate_server_file(payload: FileOperation, request: Request):

@@ -42,7 +42,9 @@ Linux 可用独立的 `7zz` 或 `7zzs`。Windows 可用独立的 `7za.exe`，具
 
 管理控制台的「服务器文件」对应当前实例 `UMEKO_DATA_ROOT/ops-files`。可查看当前实际目录、进入子目录、创建文件夹、下载、复制或移动文件。部署时可在该路径挂载专用持久卷。会话数据、技能库和托管可执行文件各有独立的目录和访问方式。
 
-文件床导入使用 `umeko[obs]` 和部署配置中的 `UMEKO_OBS_ENDPOINT`、凭据及可选 CA。另设 `UMEKO_ADMIN_FILES_OBS_BUCKET` 和 `UMEKO_ADMIN_FILES_OBS_PREFIX`，为服务账户授予此前缀的对象读取权限。页面「从文件床拉取」接收相对此前缀的对象路径，单个对象最大 128 MiB。此功能可以独立于 OBS 工作区模式启用。
+文件床导入使用 `umeko[obs]` 和部署配置中的 `UMEKO_OBS_ENDPOINT`、凭据及可选 CA。另设 `UMEKO_ADMIN_FILES_OBS_BUCKET` 和 `UMEKO_ADMIN_FILES_OBS_PREFIX`，为服务账户授予此前缀的对象读取权限。浏览目录还需要限定此前缀的桶对象列举权限（`ListBucket`）。只有对象读取权限时，可直接填写已知的相对对象路径预览或拉取。单次拉取上限 128 MiB。文件床可以独立于 OBS 工作区模式启用。
+
+管理页「从文件床拉取」支持进入 OBS 目录、分页和预览。UTF-8 文本最多显示前 64 KiB，HTML 和 SVG 显示源码。8 MiB 以内的常见图片可查看限尺寸预览。二进制和其他格式显示文件大小、修改时间等信息。点击「拉取到当前目录」才会写入服务器运维目录。
 
 需要网页启用 7-Zip 时，保持 `SEVENZIP_PATH` 留空，并设置 `UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY=approved-7zip.json`。由获授权的文件床发布者上传二进制和这个 JSON 文件：
 
