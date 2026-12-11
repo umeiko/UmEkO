@@ -1,16 +1,20 @@
 """Isolated browser-test server. Never loads .env or calls a model provider."""
 
 import argparse
+from io import BytesIO
 import os
 import json
 from pathlib import Path
 import secrets
 import threading
 import time
+from types import SimpleNamespace
 
 import uvicorn
+from PIL import Image
 
 from umeko.config import ModelConfig, Settings
+from umeko.host.obs_checkpoints import ObsObjects
 from umeko.server import admin as admin_module
 from umeko.host.identities import SCOPES
 from umeko.host.identities import now
@@ -117,6 +121,41 @@ def temporary_record(service, store):
     return {"path": "/TMP/" + task["workspace_token"], "session_id": session.id, "task_id": task["id"]}
 
 
+def configure_filebed_fixture():
+    modified = "2026-01-02T03:04:05.000Z"
+    with BytesIO() as buffer:
+        Image.new("RGB", (96, 64), (80, 150, 137)).save(buffer, format="PNG")
+        picture = buffer.getvalue()
+    content = {"releases/readme.html": b"<b>Release notes</b>\n", "releases/sample.png": picture}
+
+    class Filebed:
+        prefix = "browser-fixture"
+
+        def list_folder(self, folder, marker, limit):
+            folders = [] if folder else [SimpleNamespace(prefix=self.prefix + "/releases/")]
+            files = [
+                SimpleNamespace(key=f"{self.prefix}/{key}", size=len(value), lastModified=modified)
+                for key, value in content.items() if folder and key.startswith(folder + "/")
+            ]
+            return SimpleNamespace(commonPrefixs=folders, contents=files, is_truncated=False, next_marker=None)
+
+        @staticmethod
+        def metadata(key):
+            return SimpleNamespace(contentLength=len(content[key]), lastModified=modified)
+
+        @staticmethod
+        def read_prefix(key, limit):
+            return content[key][:limit]
+
+        @staticmethod
+        def read(key, target, limit):
+            target.write(content[key])
+
+    os.environ["UMEKO_ADMIN_FILES_OBS_BUCKET"] = "synthetic-filebed"
+    os.environ["UMEKO_ADMIN_FILES_OBS_PREFIX"] = "browser-fixture"
+    ObsObjects.configured = staticmethod(lambda **options: Filebed())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
@@ -126,10 +165,13 @@ def main():
     parser.add_argument("--admin-prefix", default="")
     parser.add_argument("--public-url", default="")
     parser.add_argument("--configure-public-url", action="store_true")
+    parser.add_argument("--filebed-fixture", action="store_true")
     args = parser.parse_args()
     directory = args.directory.resolve()
     # Skill source writes stay in the test directory, including Python scripts.
     os.environ["UMEKO_SKILL_DIR"] = str(directory / "skills")
+    if args.filebed_fixture:
+        configure_filebed_fixture()
     script_runner.skill_packs_dir = lambda: directory / "skills"
     settings = Settings(ModelConfig("fixture-text", "fixture-only", "https://example.invalid/v1"),
                         base_path=args.prefix, admin_base_path=args.admin_prefix,

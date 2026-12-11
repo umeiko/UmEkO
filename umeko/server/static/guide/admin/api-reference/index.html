@@ -924,6 +924,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1server-filesobs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/server-files/obs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#get-adminv1server-filesobspreview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/server-files/obs/preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#post-adminv1server-filesoperation" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2194,6 +2216,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1server-filesobs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/server-files/obs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#get-adminv1server-filesobspreview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/server-files/obs/preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#post-adminv1server-filesoperation" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3039,7 +3083,7 @@
 <blockquote>
 <p>自动生成：请修改源码或生成器，不直接编辑本文件。</p>
 </blockquote>
-<p>共 <strong>85</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
+<p>共 <strong>87</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
 <p>路径为应用内部路由；带前缀部署时在公共 URL 前加 <code>UMEKO_ADMIN_BASE_PATH</code>。认证与操作行为来自运行时管理契约。</p>
 <p>泛型 <code>object</code> / 任意 JSON 表示源码尚未声明完整字段模型，请结合各专题指南。表中响应码来自 OpenAPI，不包含中间件产生的全部错误。</p>
 <h2 id="_2">接口索引<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
@@ -3101,6 +3145,16 @@
 <td>GET</td>
 <td><code>/admin/v1/server-files/download</code></td>
 <td>下载运维文件</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/admin/v1/server-files/obs</code></td>
+<td>浏览文件床目录</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/admin/v1/server-files/obs/preview</code></td>
+<td>预览文件床对象</td>
 </tr>
 <tr>
 <td>POST</td>
@@ -3750,6 +3804,112 @@
 <tr>
 <td>200</td>
 <td>Successful Response</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="get-adminv1server-filesobs">GET /admin/v1/server-files/obs<a class="headerlink" href="#get-adminv1server-filesobs" title="Permanent link">&para;</a></h2>
+<p>浏览文件床目录</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>使用可选 folder 浏览配置的 OBS 前缀。空路径表示文件床根目录。每页最多 100 项，下一页使用 next_cursor。需要 OBS 对象列举权限。</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>位置</th>
+<th>必填</th>
+<th>类型与约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>folder</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"default": "", "maxLength": 1024, "title": "Folder", "type": "string"}</code></td>
+</tr>
+<tr>
+<td><code>cursor</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"anyOf": [{"maxLength": 1024, "type": "string"}, {"type": "null"}], "title": "Cursor"}</code></td>
+</tr>
+<tr>
+<td><code>instance</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"anyOf": [{"pattern": "^[0-9a-f]{32}$", "type": "string"}, {"type": "null"}], "title": "Instance"}</code></td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: ObsFileListing</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="get-adminv1server-filesobspreview">GET /admin/v1/server-files/obs/preview<a class="headerlink" href="#get-adminv1server-filesobspreview" title="Permanent link">&para;</a></h2>
+<p>预览文件床对象</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>按相对 key 读取。文本返回前 64 KiB，HTML 和 SVG 按文本处理。常见图片返回限尺寸预览。超过上限或不支持内容预览的对象返回元数据。预览不会写入服务器运维目录。</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>位置</th>
+<th>必填</th>
+<th>类型与约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>key</code></td>
+<td>query</td>
+<td>是</td>
+<td><code>{"maxLength": 1024, "minLength": 1, "title": "Key", "type": "string"}</code></td>
+</tr>
+<tr>
+<td><code>instance</code></td>
+<td>query</td>
+<td>否</td>
+<td><code>{"anyOf": [{"pattern": "^[0-9a-f]{32}$", "type": "string"}, {"type": "null"}], "title": "Instance"}</code></td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: ObsFilePreview</td>
 </tr>
 <tr>
 <td>422</td>

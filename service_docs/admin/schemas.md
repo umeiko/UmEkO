@@ -567,6 +567,169 @@
 }
 ```
 
+## ObsFileEntry
+
+```json
+{
+  "properties": {
+    "directory": {
+      "title": "Directory",
+      "type": "boolean"
+    },
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "modified": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Modified"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "size": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Size"
+    }
+  },
+  "required": [
+    "key",
+    "name",
+    "directory"
+  ],
+  "title": "ObsFileEntry",
+  "type": "object"
+}
+```
+
+## ObsFileListing
+
+```json
+{
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/components/schemas/ObsFileEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "folder": {
+      "title": "Folder",
+      "type": "string"
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Next Cursor"
+    }
+  },
+  "required": [
+    "folder",
+    "entries"
+  ],
+  "title": "ObsFileListing",
+  "type": "object"
+}
+```
+
+## ObsFilePreview
+
+```json
+{
+  "properties": {
+    "content": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Content"
+    },
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "kind": {
+      "default": "metadata",
+      "enum": [
+        "text",
+        "image",
+        "metadata"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "modified": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Modified"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "unsupported",
+            "too_large",
+            "invalid_content"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reason"
+    },
+    "size": {
+      "title": "Size",
+      "type": "integer"
+    },
+    "truncated": {
+      "default": false,
+      "title": "Truncated",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "key",
+    "size"
+  ],
+  "title": "ObsFilePreview",
+  "type": "object"
+}
+```
+
 ## ObsImport
 
 ```json
