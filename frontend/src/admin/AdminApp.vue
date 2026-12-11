@@ -16,6 +16,7 @@ import ProvidersView from './views/ProvidersView.vue';
 import UsersView from './views/UsersView.vue';
 import SessionsView from './views/SessionsView.vue';
 import ResourcesView from './views/ResourcesView.vue';
+import ServerFilesView from './views/ServerFilesView.vue';
 import SkillsView from './views/SkillsView.vue';
 import ToolsView from './views/ToolsView.vue';
 const tabs = computed(() => [
@@ -26,6 +27,7 @@ const tabs = computed(() => [
   ['users', tr('用户管理'), 'users', tr('用户账号与权限')],
   ['sessions', tr('会话管理'), 'sessions', tr('会话历史与内存状态')],
   ['resources', tr('资源监控'), 'resources', tr('服务器资源、模型队列与调用任务')],
+  ['server-files', tr('服务器文件'), 'folder', tr('管理当前实例运维目录中的文件')],
 ]);
 const views = {
   access: AccessView,
@@ -33,6 +35,7 @@ const views = {
   users: UsersView,
   sessions: SessionsView,
   resources: ResourcesView,
+  'server-files': ServerFilesView,
   dskills: SkillsView,
   tools: ToolsView,
 };

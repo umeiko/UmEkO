@@ -1,11 +1,13 @@
 import bz2
 import gzip
+import hashlib
 import io
 import lzma
 import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -268,3 +270,64 @@ def test_workspace_and_agent_extract_use_same_native_backend(tmp_path, monkeypat
         monkeypatch.setenv("SEVENZIP_PATH", "missing-binary")
         missing = client.post(base + "/workspace/extract", json={"path": "attachments/bundle.zip"})
         assert missing.status_code == 400 and "SEVENZIP_PATH" in missing.text
+
+
+def _install_cli(env_file, source, dll=None, *, digest=None):
+    command = [sys.executable, "-m", "umeko.cli", "--env", str(env_file), "sevenzip", "install", str(source),
+               "--sha256", digest or hashlib.sha256(source.read_bytes()).hexdigest()]
+    if dll is not None:
+        command.extend(["--dll", str(dll), "--dll-sha256", hashlib.sha256(dll.read_bytes()).hexdigest()])
+    return subprocess.run(command, capture_output=True, timeout=30)
+
+
+@pytest.mark.parametrize("prefix", ["", "/example/workbench"])
+def test_seven_zip_install_is_visible_to_an_already_running_workbench(tmp_path, monkeypatch, prefix):
+    source = Path(native_binary()).resolve()
+    companion = source.with_name("7z.dll")
+    dll = companion if os.name == "nt" and companion.is_file() else None
+    env_file = tmp_path / "test.env"
+    env_file.touch()
+    monkeypatch.delenv("SEVENZIP_PATH", raising=False)
+    monkeypatch.setenv("UMEKO_SEVENZIP_DIR", str(tmp_path / "bin"))
+    monkeypatch.setenv("UMEKO_SKILL_DIR", str(tmp_path / "skills"))
+    monkeypatch.setattr(archives, "_system_seven_zip", lambda: None)
+    app = create_app(Settings(ModelConfig("fixture", "unused", "http://unused.invalid"), base_path=prefix),
+                     data_root=tmp_path / "data", workspace_root=tmp_path / "output")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as opened:
+        opened.writestr("notes.txt", "hot install test")
+    with TestClient(app) as client:
+        client.post(prefix + "/v1/auth/register", json={"username": "test_owner", "password": "fixture-pass"})
+        sid = client.post(prefix + "/v1/sessions", json={}).json()["id"]
+        base = prefix + f"/v1/sessions/{sid}"
+        client.post(base + "/files?filename=bundle.zip", content=buffer.getvalue()).raise_for_status()
+        payload = {"path": "attachments/bundle.zip"}
+        assert client.post(base + "/workspace/extract", json=payload).status_code == 400
+
+        installed = _install_cli(env_file, source, dll)
+        assert installed.returncode == 0, installed.stderr
+        first = archives.seven_zip_binary()
+        output = client.post(base + "/workspace/extract", json=payload)
+        assert output.status_code == 200, output.text
+        target = output.json()["path"]
+        assert client.get(f"{base}/workspace/files/raw/{target}/notes.txt").text == "hot install test"
+        session = app.state.agent_service.get_session(sid)
+        tool = session.agent._skills["archive_tool"]
+        assert "notes.txt" in tool.handler(operation="list", path=payload["path"])
+
+        invalid = tmp_path / "not-an-executable"
+        invalid.write_bytes(b"invalid binary fixture")
+        assert _install_cli(env_file, source, dll, digest="0" * 64).returncode == 1
+        assert _install_cli(env_file, invalid).returncode == 1
+        assert archives.seven_zip_binary() == first
+
+        archive = session.files[next(iter(session.files))]
+        with archives._prepared_archive(archive, None) as (prepared, members, pinned, deadline):
+            updated = _install_cli(env_file, source, dll)
+            assert updated.returncode == 0, updated.stderr
+            assert pinned == first and archives.seven_zip_binary() != pinned
+            destination = tmp_path / "started-before-update"
+            destination.mkdir()
+            archives._extract_native(prepared, destination, members, pinned, None, deadline)
+            assert (destination / "notes.txt").read_text(encoding="utf-8") == "hot install test"
+        assert "notes.txt" in tool.handler(operation="list", path=payload["path"])

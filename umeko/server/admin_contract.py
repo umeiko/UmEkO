@@ -16,6 +16,27 @@ OPERATIONS = {
         "从私有 OBS 读取各实例最近两小时内的结构化错误，可按请求 ID 和协议筛选。",
     ),
     "resources": ("资源监控", "读取主机、进程、任务队列、模型队列和历史采样；不发起模型调用。"),
+    "server_file_listing": (
+        "浏览服务器运维文件",
+        "列出当前实例运维目录的一层文件，返回 cwd、服务器目录与 instance。"
+        "导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。",
+    ),
+    "download_server_file": ("下载运维文件", "按相对 path 下载当前实例运维目录中的普通文件，响应为附件。"),
+    "operate_server_file": (
+        "复制、移动或新建运维文件夹",
+        "operation 支持 cp、mv、mkdir。路径相对运维根，目标为完整相对路径，已有目标返回 409。"
+        "cp 可复制目录，mv 可用于改名。mkdir 仅提交 path。",
+    ),
+    "import_server_file": (
+        "从运维 OBS 文件床导入",
+        "在部署方指定的桶和前缀里读取相对 key，保存至当前实例运维目录内的 path。"
+        "单个对象最多 128 MiB，已有目标返回 409。",
+    ),
+    "install_server_sevenzip": (
+        "启用已批准的 7-Zip",
+        "校验暂存二进制与文件床发布者维护的 SHA-256 清单，通过后试跑并原子激活。"
+        "仅影响收到请求的实例或共享同一运行目录的进程。Windows 完整命令行版可提供配套 dll 路径。",
+    ),
     "workspace_cleanup_policy": ("读取工作区清理设置", "返回自动清理开关和机器、浏览器临时工作区空闲秒数。"),
     "set_workspace_cleanup_policy": (
         "设置工作区自动清理",

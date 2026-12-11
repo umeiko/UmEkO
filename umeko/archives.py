@@ -13,6 +13,7 @@ import time
 
 from umeko.cancellation import CancelCheck, raise_if_cancelled
 from umeko.file_operations import is_link, validate_tree
+from umeko.sevenzip_runtime import managed_seven_zip
 from umeko.skill_security import guard_skill_write
 
 ARCHIVE_SUFFIXES = {".zip", ".7z", ".rar", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".tbz2", ".txz", ".wim"}
@@ -28,23 +29,26 @@ class Member:
     directory: bool = False
 
 
+def _system_seven_zip() -> str | None:
+    found = next((path for name in ("7zz", "7z", "7za") if (path := shutil.which(name))), None)
+    if os.name == "nt":
+        candidates = (Path(os.environ.get(variable, "C:/Program Files")) / "7-Zip" / "7z.exe"
+                      for variable in ("ProgramFiles", "ProgramFiles(x86)"))
+        found = found or next((str(path) for path in candidates if path.is_file()), None)
+    return found
+
+
 def seven_zip_binary() -> str:
     configured = os.environ.get("SEVENZIP_PATH", "").strip()
     if configured:
         found = shutil.which(configured)
-        if found:
-            return found
-        raise ValueError("SEVENZIP_PATH 未指向可执行的 7-Zip，请检查容器内路径和执行权限")
-    for name in ("7zz", "7z", "7za"):
-        found = shutil.which(name)
-        if found:
-            return found
-    if os.name == "nt":
-        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
-            candidate = Path(os.environ.get(variable, "C:/Program Files")) / "7-Zip" / "7z.exe"
-            if candidate.is_file():
-                return str(candidate)
-    raise ValueError("压缩包操作需要 7-Zip。请在运行服务的系统/容器安装 7zz 或 7z，或用 SEVENZIP_PATH 指定可执行文件")
+        if not found:
+            raise ValueError("SEVENZIP_PATH 未指向可执行的 7-Zip，请检查容器内路径和执行权限")
+    else:
+        found = managed_seven_zip() or _system_seven_zip()
+        if not found:
+            raise ValueError("压缩包操作需要 7-Zip。请使用 umeko sevenzip install 安装，或配置 SEVENZIP_PATH")
+    return found
 
 
 def _member_path(name: str) -> Path:

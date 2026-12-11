@@ -137,6 +137,9 @@ def main():
                         public_url=args.public_url if args.configure_public_url else None)
     app = create_app(settings, data_root=directory / "data", workspace_root=directory / "output")
     service, store = app.state.agent_service, app.state.store
+    releases = service.data_root / "ops-files" / "releases"
+    releases.mkdir(parents=True)
+    (releases / "readme.txt").write_bytes(b"server file fixture")
     # Large enough to exercise pagination and cross-page trust selection.
     trust_fixture = directory / "skills/trust-fixture"
     (trust_fixture / "scripts").mkdir(parents=True)

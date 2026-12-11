@@ -342,6 +342,141 @@
 }
 ```
 
+## FileEntry
+
+```json
+{
+  "properties": {
+    "directory": {
+      "title": "Directory",
+      "type": "boolean"
+    },
+    "modified": {
+      "format": "date-time",
+      "title": "Modified",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "size": {
+      "title": "Size",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "name",
+    "directory",
+    "size",
+    "modified"
+  ],
+  "title": "FileEntry",
+  "type": "object"
+}
+```
+
+## FileListing
+
+```json
+{
+  "properties": {
+    "cwd": {
+      "title": "Cwd",
+      "type": "string"
+    },
+    "directory": {
+      "title": "Directory",
+      "type": "string"
+    },
+    "entries": {
+      "items": {
+        "$ref": "#/components/schemas/FileEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "instance": {
+      "title": "Instance",
+      "type": "string"
+    },
+    "obs_import": {
+      "title": "Obs Import",
+      "type": "boolean"
+    },
+    "sevenzip_active": {
+      "title": "Sevenzip Active",
+      "type": "boolean"
+    },
+    "sevenzip_install": {
+      "title": "Sevenzip Install",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "instance",
+    "cwd",
+    "directory",
+    "entries",
+    "obs_import",
+    "sevenzip_install",
+    "sevenzip_active"
+  ],
+  "title": "FileListing",
+  "type": "object"
+}
+```
+
+## FileOperation
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "destination": {
+      "anyOf": [
+        {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Destination"
+    },
+    "instance": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Instance",
+      "type": "string"
+    },
+    "operation": {
+      "enum": [
+        "cp",
+        "mv",
+        "mkdir"
+      ],
+      "title": "Operation",
+      "type": "string"
+    },
+    "path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+    }
+  },
+  "required": [
+    "instance",
+    "operation",
+    "path"
+  ],
+  "title": "FileOperation",
+  "type": "object"
+}
+```
+
 ## Frame
 
 ```json
@@ -388,6 +523,80 @@
     }
   },
   "title": "HTTPValidationError",
+  "type": "object"
+}
+```
+
+## InstallSevenZip
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "dll": {
+      "anyOf": [
+        {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Dll"
+    },
+    "instance": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Instance",
+      "type": "string"
+    },
+    "path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+    }
+  },
+  "required": [
+    "instance",
+    "path"
+  ],
+  "title": "InstallSevenZip",
+  "type": "object"
+}
+```
+
+## ObsImport
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "instance": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Instance",
+      "type": "string"
+    },
+    "key": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+    },
+    "path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+    }
+  },
+  "required": [
+    "instance",
+    "key",
+    "path"
+  ],
+  "title": "ObsImport",
   "type": "object"
 }
 ```

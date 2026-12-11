@@ -31,6 +31,35 @@ async function screenshot(page, name, prefix) {
     path: path.join(screenshotDir, name + (prefix ? '-prefix' : '') + '.png'),
   });
 }
+async function checkServerFiles(page, context, adminBase) {
+  const api = adminBase + '/admin/v1/server-files';
+  await page.locator('#tab-server-files').click();
+  const panel = page.locator('#page-server-files');
+  await panel.getByRole('button', { name: '打开目录 releases' }).click();
+  await panel.getByRole('button', { name: 'readme.txt', exact: true }).click();
+  const destination = page.locator('#field-destination');
+  for (const [button, name, operation] of [
+    ['复制到', 'release-copy.txt', 'cp'],
+    ['移动到', 'release-final.txt', 'mv'],
+  ]) {
+    await panel.getByRole('button', { name: button, exact: true }).click();
+    await destination.fill('releases/' + name);
+    const saved = page.waitForResponse((r) => r.url() === api + '/operation');
+    await page.locator('button[form="fields-form"]').click();
+    const response = await saved;
+    assert.equal(response.status(), 204);
+    assert.equal(response.request().postDataJSON().operation, operation);
+    await panel.getByRole('button', { name, exact: true }).click();
+  }
+  const link = panel.getByRole('link', { name: '下载文件' });
+  const href = new URL(await link.getAttribute('href'), adminBase + '/');
+  assert.ok(href.href.startsWith(api + '/download?'));
+  const downloaded = await context.request.get(href.href);
+  assert.equal(await downloaded.text(), 'server file fixture');
+  await panel.getByRole('button', { name: '上一级', exact: true }).click();
+  await panel.getByRole('button', { name: '打开目录 releases' }).waitFor();
+  return href.href;
+}
 const freePort = () =>
   new Promise((resolve) => {
     const server = createServer();
@@ -1191,6 +1220,18 @@ try {
       );
       const adminCookie = (await context.cookies()).find((c) => c.name === 'umeko_admin');
       assert.equal(adminCookie.path, adminPrefix || '/');
+      if (process.env.UMEKO_UI_FOCUS === 'server-files') {
+        const downloadUrl = await checkServerFiles(page, context, adminBase);
+        await screenshot(page, 'admin-server-files', prefix);
+        await page.getByRole('button', { name: '退出登录' }).click();
+        await page.locator('#l-user').waitFor();
+        assert.equal((await context.request.get(downloadUrl)).status(), 401);
+        assert.deepEqual(errors, []);
+        console.log(
+          `Passed server files: ${adminPrefix || '/'} (directory, copy, move, download, logout)`,
+        );
+        continue;
+      }
       const accessUrl = adminBase + '/admin/v1/service-access';
       const keepalive = page.locator('#a2a-sse-keepalive');
       await page.getByRole('button', { name: '保存接入方式', exact: true }).waitFor();

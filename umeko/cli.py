@@ -15,12 +15,16 @@ import time
 from pathlib import Path
 from typing import TextIO
 
+from dotenv import load_dotenv
+
 from umeko import events as ev
 from umeko.agent import UmekoAgent
+from umeko.archives import seven_zip_binary
 from umeko.config import load_settings, model_config_unconfigured, resolve_env_path
 from umeko.prompts.system import DEFAULT_SYSTEM
 from umeko.runner import TERMINAL_STATUSES, Run, RunManager
 from umeko.session import Session
+from umeko.sevenzip_runtime import install_seven_zip
 
 CLI_SESSION_ID = "cli"
 logger = logging.getLogger(__name__)
@@ -55,7 +59,23 @@ def _parser() -> argparse.ArgumentParser:
     actions.add_parser("use", help="激活默认模型").add_argument("model_id")
     migrate = actions.add_parser("migrate-env", help="将旧 .env 模型配置迁移到 Provider")
     migrate.add_argument("--remove", action="store_true", help="迁移成功后删除旧 .env 模型项")
+    sevenzip = sub.add_parser("sevenzip", help="管理本机 7-Zip").add_subparsers(dest="action", required=True)
+    sevenzip.add_parser("status", help="查看当前会使用的可执行文件")
+    install = sevenzip.add_parser("install", help="校验并启用已下载的本机 7-Zip")
+    install.add_argument("binary", type=Path)
+    install.add_argument("--sha256", required=True, help="来自可信发布记录的二进制 SHA-256")
+    install.add_argument("--dll", type=Path, help="Windows 7z.exe 配套的 7z.dll")
+    install.add_argument("--dll-sha256", help="来自可信发布记录的 DLL SHA-256")
     return parser
+
+
+def _sevenzip(args, terminal: Terminal) -> None:
+    load_dotenv(resolve_env_path(args.env))
+    if args.action == "install":
+        binary = install_seven_zip(args.binary, args.sha256, dll=args.dll, dll_sha256=args.dll_sha256)
+        terminal.line("7-Zip 已启用，新压缩包操作将使用：", binary)
+    else:
+        terminal.line(seven_zip_binary())
 
 
 def _providers(args, settings, terminal: Terminal) -> None:
@@ -151,6 +171,9 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
     try:
+        if args.command == "sevenzip":
+            _sevenzip(args, terminal)
+            return
         settings = load_settings(args.env, args.data_root)
         if args.command == "providers":
             _providers(args, settings, terminal)

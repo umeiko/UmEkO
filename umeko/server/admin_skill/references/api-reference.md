@@ -2,7 +2,7 @@
 
 > 自动生成：请修改源码或生成器，不直接编辑本文件。
 
-共 **80** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
+共 **85** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
 
 路径为应用内部路由；带前缀部署时在公共 URL 前加 `UMEKO_ADMIN_BASE_PATH`。认证与操作行为来自运行时管理契约。
 
@@ -20,6 +20,11 @@
 | GET | `/admin/v1/resources/workspace-cleanup` | 读取工作区清理设置 |
 | POST | `/admin/v1/resources/workspace-cleanup` | 手动清理机器工作区 |
 | PATCH | `/admin/v1/resources/workspace-cleanup` | 设置工作区自动清理 |
+| GET | `/admin/v1/server-files` | 浏览服务器运维文件 |
+| GET | `/admin/v1/server-files/download` | 下载运维文件 |
+| POST | `/admin/v1/server-files/operation` | 复制、移动或新建运维文件夹 |
+| POST | `/admin/v1/server-files/import-obs` | 从运维 OBS 文件床导入 |
+| POST | `/admin/v1/server-files/sevenzip` | 启用已批准的 7-Zip |
 | GET | `/admin/v1/service-accounts` | 服务账号列表 |
 | POST | `/admin/v1/service-accounts` | 创建服务账号 |
 | GET | `/admin/v1/service-access` | 读取机器接入方式 |
@@ -206,6 +211,98 @@ expired 仅清理已到期工作区，idle 也清理未到期的空闲工作区�
 | 响应码 | 内容 |
 | --- | --- |
 | 200 | application/json: WorkspaceCleanupPolicy |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/server-files
+
+浏览服务器运维文件
+
+认证：`umeko_admin` Cookie。
+
+列出当前实例运维目录的一层文件，返回 cwd、服务器目录与 instance。导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。
+
+| 参数 | 位置 | 必填 | 类型与约束 |
+| --- | --- | --- | --- |
+| `path` | query | 否 | `{"default": "", "maxLength": 1024, "title": "Path", "type": "string"}` |
+| `instance` | query | 否 | `{"anyOf": [{"pattern": "^[0-9a-f]{32}$", "type": "string"}, {"type": "null"}], "title": "Instance"}` |
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: FileListing |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/server-files/download
+
+下载运维文件
+
+认证：`umeko_admin` Cookie。
+
+按相对 path 下载当前实例运维目录中的普通文件，响应为附件。
+
+| 参数 | 位置 | 必填 | 类型与约束 |
+| --- | --- | --- | --- |
+| `path` | query | 是 | `{"maxLength": 1024, "minLength": 1, "title": "Path", "type": "string"}` |
+| `instance` | query | 是 | `{"title": "Instance", "type": "string"}` |
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | Successful Response |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## POST /admin/v1/server-files/operation
+
+复制、移动或新建运维文件夹
+
+认证：`umeko_admin` Cookie。
+
+operation 支持 cp、mv、mkdir。路径相对运维根，目标为完整相对路径，已有目标返回 409。cp 可复制目录，mv 可用于改名。mkdir 仅提交 path。
+
+请求体：必填。
+
+`application/json` → `FileOperation`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 204 | Successful Response |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## POST /admin/v1/server-files/import-obs
+
+从运维 OBS 文件床导入
+
+认证：`umeko_admin` Cookie。
+
+在部署方指定的桶和前缀里读取相对 key，保存至当前实例运维目录内的 path。单个对象最多 128 MiB，已有目标返回 409。
+
+请求体：必填。
+
+`application/json` → `ObsImport`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 204 | Successful Response |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## POST /admin/v1/server-files/sevenzip
+
+启用已批准的 7-Zip
+
+认证：`umeko_admin` Cookie。
+
+校验暂存二进制与文件床发布者维护的 SHA-256 清单，通过后试跑并原子激活。仅影响收到请求的实例或共享同一运行目录的进程。Windows 完整命令行版可提供配套 dll 路径。
+
+请求体：必填。
+
+`application/json` → `InstallSevenZip`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: object |
 | 422 | application/json: HTTPValidationError |
 | 401 | 未登录、会话失效或不是管理员。 |
 
