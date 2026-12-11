@@ -1,0 +1,187 @@
+"""Exercise the administrator filesystem and trusted artifact activation with isolated data."""
+
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from umeko import archives
+from umeko.config import ModelConfig, Settings
+from umeko.host.obs_checkpoints import CheckpointError
+from umeko.server import admin_files
+from umeko.server.admin import create_admin_app
+from umeko.server.app import create_app
+
+
+@pytest.fixture(params=["", "/operations/console"])
+def files_admin(tmp_path, monkeypatch, request):
+    prefix = request.param
+    monkeypatch.setenv("UMEKO_ADMIN_FILES_OBS_BUCKET", "test-artifacts")
+    monkeypatch.setenv("UMEKO_ADMIN_FILES_OBS_PREFIX", "software")
+    monkeypatch.setenv("UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY", "approved.json")
+    monkeypatch.setenv("UMEKO_SEVENZIP_DIR", str(tmp_path / "runtime"))
+    monkeypatch.delenv("SEVENZIP_PATH", raising=False)
+    settings = Settings(ModelConfig("fixture", "synthetic-key", "https://models.example.invalid"),
+                        base_path="/example/workbench", admin_base_path=prefix)
+    user = create_app(settings, data_root=tmp_path / "data", workspace_root=tmp_path / "output")
+    service = user.state.agent_service
+    store = service.store
+    store.create_user("test_admin", "fixture-password", role="admin")
+    ordinary = store.create_user("test_owner", "fixture-password")
+    admin = create_admin_app(settings, service, store)
+    try:
+        yield TestClient(admin), user, service, ordinary, prefix
+    finally:
+        service.run_manager.shutdown()
+
+
+@pytest.fixture
+def object_store(monkeypatch):
+    payloads = {"releases/native.bin": b"fixture binary", "releases/unapproved.bin": b"fixture alternative"}
+
+    class FixtureObjects:
+        @staticmethod
+        def read(key, target, limit):
+            if key not in payloads:
+                target.write(b"partially downloaded")
+                raise CheckpointError("fixture download failure")
+            if len(payloads[key]) > limit:
+                raise CheckpointError("fixture object exceeds limit")
+            target.write(payloads[key])
+
+    def configured(*, bucket, prefix, **options):
+        assert (bucket, prefix) == ("test-artifacts", "software")
+        return FixtureObjects()
+
+    monkeypatch.setattr(admin_files.ObsObjects, "configured", staticmethod(configured))
+    return payloads
+
+
+def _login(client, prefix):
+    result = client.post(prefix + "/admin/login", json={"username": "test_admin", "password": "fixture-password"})
+    result.raise_for_status()
+
+
+def test_admin_server_files_read_import_and_mutate(files_admin, object_store):
+    client, app, service, ordinary, prefix = files_admin
+    url = prefix + "/admin/v1/server-files"
+    root = service.data_root / "ops-files"
+    with TestClient(app) as user_client:
+        assert user_client.get("/example/workbench/admin/v1/server-files").status_code == 404
+    with client:
+        assert client.get(url).status_code == 401
+        token = service.store.issue_token(ordinary["id"])
+        client.cookies.set("umeko_admin", token, path=prefix or "/")
+        assert client.get(url).status_code == 401
+        assert not root.exists()
+        client.cookies.clear()
+        _login(client, prefix)
+        listing = client.get(url).raise_for_status().json()
+        assert listing["obs_import"] and listing["sevenzip_install"] and listing["entries"] == []
+        assert listing["cwd"] == "" and listing["directory"] == str(root)
+        instance = {"instance": listing["instance"]}
+        operation = url + "/operation"
+        create = {**instance, "operation": "mkdir", "path": "release"}
+        assert client.post(operation, json={**create, "instance": "1" * 32}).status_code == 409
+        assert not (root / "release").exists()
+        assert client.post(operation, content=json.dumps(create)).status_code == 415
+        assert client.post(operation, json=create).status_code == 204
+
+        import_url = url + "/import-obs"
+        upload = {**instance, "key": "releases/native.bin", "path": "release/native.bin"}
+        assert client.post(import_url, json={**upload, "key": "../outside"}).status_code == 400
+        assert client.post(import_url, json={**upload, "key": "unavailable"}).status_code == 502
+        assert list((root / "release").iterdir()) == []
+        assert client.post(import_url, json=upload).status_code == 204
+        assert client.post(import_url, json=upload).status_code == 409
+        ls = client.get(url, params={**instance, "path": "release"}).raise_for_status().json()
+        assert ls["cwd"] == "release" and [entry["name"] for entry in ls["entries"]] == ["native.bin"]
+
+        copy = {**instance, "operation": "cp", "path": "release", "destination": "backup"}
+        assert client.post(operation, json=copy).status_code == 204
+        assert client.post(operation, json={**copy, "destination": "../elsewhere"}).status_code == 400
+        move = {**instance, "operation": "mv", "path": "backup/native.bin", "destination": "staged.bin"}
+        assert client.post(operation, json=move).status_code == 204
+        assert not (root / "backup" / "native.bin").exists()
+        assert client.post(operation, json={**move, "path": "release/native.bin"}).status_code == 409
+        args = {**instance, "path": "staged.bin"}
+        response = client.get(url + "/download", params=args).raise_for_status()
+        assert response.content == object_store[upload["key"]]
+        assert response.headers["content-disposition"].startswith("attachment;")
+        assert response.headers["x-content-type-options"] == "nosniff"
+        hidden = root / "linked.bin"
+        os.link(root / "staged.bin", hidden)
+        assert client.get(url + "/download", params={**args, "path": hidden.name}).status_code == 400
+        client.post(prefix + "/admin/logout").raise_for_status()
+        assert client.get(url + "/download", params=args).status_code == 401
+        assert client.post(operation, json=create).status_code == 401
+
+
+def test_web_activation_uses_publisher_manifest(files_admin, object_store, monkeypatch):
+    client, _, service, _, prefix = files_admin
+    url = prefix + "/admin/v1/server-files"
+    key = "releases/native.bin"
+    digest = hashlib.sha256(object_store[key]).hexdigest()
+    invoked = []
+    monkeypatch.setattr(admin_files, "install_seven_zip", lambda path, sha, **options: invoked.append((path, sha)))
+    with client:
+        _login(client, prefix)
+        instance = client.get(url).raise_for_status().json()["instance"]
+        path = "native.bin"
+        imported = {"instance": instance, "path": path, "key": key}
+        client.post(url + "/import-obs", json=imported).raise_for_status()
+        activation = {"instance": instance, "path": path}
+        object_store["approved.json"] = json.dumps({"binaries": ["0" * 64]}).encode()
+        assert client.post(url + "/sevenzip", json=activation).status_code == 403
+        assert invoked == []
+        object_store["approved.json"] = json.dumps({"binaries": [digest], "dlls": []}).encode()
+        result = client.post(url + "/sevenzip", json=activation).raise_for_status()
+        assert result.json() == {"sha256": digest}
+        assert invoked == [(service.data_root / "ops-files" / path, digest)]
+        assert client.post(url + "/import-obs", json={**imported, "key": "approved.json"}).status_code == 403
+
+
+def test_web_activation_enables_archive_tools_without_restart(files_admin, object_store, monkeypatch):
+    admin, app, _, _, prefix = files_admin
+    try:
+        native = Path(archives.seven_zip_binary()).resolve()
+    except ValueError:
+        pytest.skip("Native 7-Zip is not installed")
+    object_store["native.bin"] = native.read_bytes()
+    manifest = {"binaries": [hashlib.sha256(object_store["native.bin"]).hexdigest()]}
+    dll = native.with_name("7z.dll")
+    dll_path = None
+    if os.name == "nt" and dll.is_file():
+        dll_path = dll.name
+        object_store[dll_path] = dll.read_bytes()
+        manifest["dlls"] = [hashlib.sha256(object_store[dll_path]).hexdigest()]
+    object_store["approved.json"] = json.dumps(manifest).encode()
+    monkeypatch.setattr(archives, "_system_seven_zip", lambda: None)
+    url = prefix + "/admin/v1/server-files"
+    with admin, TestClient(app) as user:
+        workbench = "/example/workbench"
+        login = {"username": "test_owner", "password": "fixture-password"}
+        user.post(workbench + "/v1/auth/login", json=login).raise_for_status()
+        session = user.post(workbench + "/v1/sessions", json={}).raise_for_status().json()["id"]
+        base = f"{workbench}/v1/sessions/{session}"
+        bundle = io.BytesIO()
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("verify.txt", "management plane hot install")
+        user.post(base + "/files?filename=bundle.zip", content=bundle.getvalue()).raise_for_status()
+        extract = base + "/workspace/extract"
+        input_file = {"path": "attachments/bundle.zip"}
+        assert user.post(extract, json=input_file).status_code == 400
+        _login(admin, prefix)
+        origin = {"instance": admin.get(url).raise_for_status().json()["instance"]}
+        for key in filter(None, ("native.bin", dll_path)):
+            admin.post(url + "/import-obs", json={**origin, "key": key, "path": key}).raise_for_status()
+        admin.post(url + "/sevenzip", json={**origin, "path": "native.bin", "dll": dll_path}).raise_for_status()
+        assert admin.get(url).raise_for_status().json()["sevenzip_active"]
+        result = user.post(extract, json=input_file).raise_for_status().json()
+        status = user.get(f"{base}/workspace/files/raw/{result['path']}/verify.txt").raise_for_status()
+        assert status.text == "management plane hot install"

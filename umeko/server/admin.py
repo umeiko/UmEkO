@@ -22,6 +22,7 @@ from umeko.host.identities import A2A_SSE_KEEPALIVE, SCOPES
 from umeko.config import Settings, normalize_base_path
 from umeko.host.service import AgentService
 from umeko.host.storage import Store
+from umeko.server.admin_files import mount_admin_files
 from umeko.server.admin_workspace_cleanup import mount_workspace_controls
 from umeko.skillpacks import parse_skill_pack_text
 from umeko.skill_layout import entries as skill_entries, entry_path, member_path, file_metadata, slug
@@ -282,6 +283,7 @@ def create_admin_app(settings: Settings, service: AgentService, store: Store, pu
         return service.resource_monitor.snapshot()
 
     mount_workspace_controls(app, service)
+    mount_admin_files(app, service)
 
     @app.get("/admin/v1/service-accounts", tags=["service access"])
     def service_accounts() -> dict:

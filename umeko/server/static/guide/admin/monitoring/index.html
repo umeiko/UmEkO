@@ -783,6 +783,17 @@
   <a href="#_5" class="md-nav__link">
     <span class="md-ellipsis">
       
+        管理服务器文件
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
         停止与故障复盘
       
     </span>
@@ -803,7 +814,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#_6" class="md-nav__link">
+  <a href="#_7" class="md-nav__link">
     <span class="md-ellipsis">
       
         启用与保留
@@ -814,7 +825,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#_7" class="md-nav__link">
+  <a href="#_8" class="md-nav__link">
     <span class="md-ellipsis">
       
         查询接口
@@ -836,7 +847,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#_8" class="md-nav__link">
+  <a href="#_9" class="md-nav__link">
     <span class="md-ellipsis">
       
         启动诊断和热重试
@@ -1268,6 +1279,17 @@
   <a href="#_5" class="md-nav__link">
     <span class="md-ellipsis">
       
+        管理服务器文件
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
         停止与故障复盘
       
     </span>
@@ -1288,7 +1310,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#_6" class="md-nav__link">
+  <a href="#_7" class="md-nav__link">
     <span class="md-ellipsis">
       
         启用与保留
@@ -1299,7 +1321,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#_7" class="md-nav__link">
+  <a href="#_8" class="md-nav__link">
     <span class="md-ellipsis">
       
         查询接口
@@ -1321,7 +1343,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#_8" class="md-nav__link">
+  <a href="#_9" class="md-nav__link">
     <span class="md-ellipsis">
       
         启动诊断和热重试
@@ -1394,14 +1416,18 @@
 <p>「PID」是当前服务进程号。在容器内常显示为 1。「机器工作区」统计尚未清理的机器任务会话。</p>
 <p>在「机器工作区清理」选择「已到期工作区」，或者选择「所有空闲机器工作区」提前释放已结束任务的附件、工作文件和产物。确认后页面显示清理、跳过和失败的数量。仍在排队、执行或续聊的任务会保留。被清理的任务工作台与文件下载随即失效，正文、调用历史和文件树快照继续保留到任务记录清理。</p>
 <p>自动清理默认开启，可分别设置纯机器工作区和已打开的浏览器工作台的空闲秒数。新租期使用保存后的值，已有到期时间在续期时更新。关闭自动清理会暂停定时删除工作区及任务记录，到期链接仍会失效。OBS 对象的物理回收遵循部署配置的对象生命周期。</p>
-<h2 id="_5">停止与故障复盘<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
+<h2 id="_5">管理服务器文件<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
+<p>打开控制台的「服务器文件」，页面显示当前实例及实际目录。选中文件或文件夹后用「复制到」或「移动到」，目标填写相对于运维根目录的完整路径。移动也可用于改名。同名目标已存在时，页面会提示先换一个目标路径。</p>
+<p>部署方配置文件床后，点「从文件床拉取」，输入相对于约定前缀的 OBS 对象路径。下载完成会出现在当前目录。7-Zip 的摘要被文件床发布者批准后，选中该二进制即可点击「启用此 7-Zip 版本」。下一次压缩或解压使用已启用的版本。</p>
+<p>管理页面显示的目录是当前实例的运维目录。副本使用独立磁盘时，文件和已启用的二进制应逐实例验收。切换到另一实例后，页面会要求刷新目录再继续操作。</p>
+<h2 id="_6">停止与故障复盘<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
 <p>需要停止长任务时使用取消操作，再观察状态是否成为 <code>cancelled</code>。取消是协作式的，不能把“已请求取消”等同于每个子进程已经退出。</p>
 <p>Agent 因关键材料不可得而提交情况说明时，Task 可以是 <code>completed</code>，但文本会说明没有完成业务检查。复盘必须同时看结果文字、产物和工具返回，不能仅把 completed 当作检查通过。</p>
 <p>导出日志或截图求助前，去除模型密钥、服务凭据、用户文件内容和临时工作台的完整能力链接。</p>
 <h2 id="obs">服务错误日志（OBS）<a class="headerlink" href="#obs" title="Permanent link">&para;</a></h2>
 <p>机器任务页只记录已创建的任务。MCP <code>initialize</code>、<code>tools/list</code>、<code>get_agent_info</code> 不创建任务；
 协议进入业务层之前的 500 也没有任务记录。运行时错误日志与任务记录是两套数据。</p>
-<h3 id="_6">启用与保留<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
+<h3 id="_7">启用与保留<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
 <ol>
 <li>安装 <code>umeko[obs]</code>，配置 <code>UMEKO_OBS_ENDPOINT</code>、<code>UMEKO_OBS_BUCKET</code>、
    <code>UMEKO_OBS_PREFIX</code>、<code>UMEKO_OBS_ACCESS_KEY_ID</code> 和 <code>UMEKO_OBS_SECRET_ACCESS_KEY</code>。
@@ -1420,7 +1446,7 @@
 只收集 UmEkO HTTP 5xx、未捕获异常（含子应用启动阶段）和 UmEkO/MCP/A2A 模块的 ERROR 日志；
 未到达 UmEkO 的 ALB 错误、构造之前的错误及其他宿主服务日志不在此处。
 OBS 失败不阻断业务。队列、单次上传与查询均有上限，故障突发或进程崩溃时可能丢失部分待上传事件。</p>
-<h3 id="_7">查询接口<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
+<h3 id="_8">查询接口<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
@@ -1466,7 +1492,7 @@ OBS 失败不阻断业务。队列、单次上传与查询均有上限，故障�
 新版本遇到子应用尚未启动时，MCP 会直接返回 <code>503</code>、<code>code=mcp_lifespan_unavailable</code> 和 <code>Retry-After: 5</code>，
 不会执行 MCP 工具。反复出现该代码时要修复宿主启动，不要仅靠客户端重试。
 其他错误按异常类型、栈帧、实例和 PID 对照一条同方法的成功请求，不要仅凭失败比例判断故障节点。</p>
-<h3 id="_8">启动诊断和热重试<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
+<h3 id="_9">启动诊断和热重试<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
 <p><code>ManagedRuntime</code> 是可选的嵌入式运行方式。宿主需在自身 lifespan 中管理它，并通过
 <code>runtime.operations_router(authorize=...)</code> 把上述三个运维接口挂到私有前缀。
 推荐注册方式（保留 FastAPI 宿主原有的 lifespan）：</p>

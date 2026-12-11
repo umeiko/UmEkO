@@ -8,7 +8,7 @@
 
 网页“解压”、目录打包下载和 Agent 的 `archive_tool` 使用同一个原生 7-Zip 后端。ZIP、TAR、TAR.GZ/TGZ、TAR.BZ2/TBZ2、TAR.XZ/TXZ、单文件 GZ/BZ2/XZ、7z、RAR、WIM 等均调用 7-Zip，不使用 Python 解压或压缩实现。原生程序按整包批量处理，避免逐个文件启动进程。
 
-所有格式都需要运行环境中的 7-Zip。未设置 `SEVENZIP_PATH` 时依次搜索 `PATH` 中的 `7zz`、`7z`、`7za`，Windows 还会检查常见安装目录。指定该变量时严格使用指定程序，无效路径或缺少执行权限会报错。
+所有格式都需要运行环境中的 7-Zip。未设置 `SEVENZIP_PATH` 时，优先使用运维安装的当前版本，其次搜索 `PATH` 中的 `7zz`、`7z`、`7za`。Windows 还会检查常见安装目录。指定 `SEVENZIP_PATH` 时固定使用该程序，无效路径或缺少执行权限会报错。
 
 Ubuntu/Debian 可安装发行版提供的 `7zip`；RAR 解码器可能是单独的 `7zip-rar` 包，具体取决于软件源和构建。官方 [7-Zip 下载页](https://www.7-zip.org/download.html)提供 Linux x86-64 与 ARM64 命令行版本，可用于 Red Hat/UBI 等没有合适软件包的镜像。根据架构下载，在构建镜像时把 `7zz` 或 `7zzs` 放到可执行目录，或挂载已准备的程序，然后设置：
 
@@ -19,7 +19,43 @@ SEVENZIP_PATH=/usr/local/bin/7zz
 
 不要把 Windows 的 `C:/Program Files/7-Zip/7z.exe` 配置带到 Linux。安装在宿主机并不代表容器内可用；可在容器内运行 `7zz i` 确认格式支持。缺少程序时，网页解压 API 返回 `400`，模型工具返回明确的安装/配置提示。加密压缩包暂不支持；解压条目限制、路径校验与清理行为见[文件与技能](api/files-skills.md)。
 
+#### 从文件仓部署或更新 7-Zip
+
+从可信文件仓准备目标系统和 CPU 架构对应的原生可执行文件，另从批准的发布记录取得 SHA-256。若文件仓提供的是压缩包，先在有解包工具的运维环境取出原生文件。以运行服务的账户在同一容器内执行，`--env` 指向服务实际使用的配置文件：
+
+```sh
+umeko --env /etc/umeko/service.env sevenzip install /tmp/7zz --sha256 '<approved-sha256>'
+umeko --env /etc/umeko/service.env sevenzip status
+```
+
+Linux 可用独立的 `7zz` 或 `7zzs`。Windows 可用独立的 `7za.exe`，具体格式支持以该构建为准。安装标准 Windows `7z.exe` 时，再加 `--dll C:/staging/7z.dll --dll-sha256 '<approved-dll-sha256>'`，同时校验同一发行版本的 `7z.dll`。安装程序本身不是可用的 7-Zip 命令行二进制。
+
+托管安装要求 `SEVENZIP_PATH` 留空。已有固定路径的部署可以在下一次部署时取消该设置。默认安装在服务账户的 `~/.umeko/sevenzip`，也可用 `UMEKO_SEVENZIP_DIR` 指定绝对路径。目录应由运维和服务账户控制，放在会话、附件和技能库之外。服务与安装命令必须看到同一目录。
+
+新版本会在独立目录校验并试跑，成功才原子激活。下一次压缩或解压操作自动使用该版本，已开始的操作继续使用先前选定的二进制。校验或试跑失败时，现有版本继续使用。回退可以用原文件和摘要重新运行安装命令。旧版本目录保留供在途操作使用，安排停机后再清理。
+
+每个有独立本地磁盘的副本都要部署并验证。数据库和工作区 OBS 不分发这些主机可执行文件。容器重建也要保留该专用目录，或在启动流程中安装批准版本。
+
 文件整理使用模型工具 `file_operate`，不需要在生产环境开放通用命令执行。Web/机器任务仅可操作当前 Session 的 `workspace/`、`attachments/`、`generate/`，CLI 的新文件整理工具仅可操作当前产物目录。文本写入仍保留原来的产物目录限制。
+
+#### 通过管理控制台使用文件床
+
+管理控制台的「服务器文件」对应当前实例 `UMEKO_DATA_ROOT/ops-files`。可查看当前实际目录、进入子目录、创建文件夹、下载、复制或移动文件。部署时可在该路径挂载专用持久卷。会话数据、技能库和托管可执行文件各有独立的目录和访问方式。
+
+文件床导入使用 `umeko[obs]` 和部署配置中的 `UMEKO_OBS_ENDPOINT`、凭据及可选 CA。另设 `UMEKO_ADMIN_FILES_OBS_BUCKET` 和 `UMEKO_ADMIN_FILES_OBS_PREFIX`，为服务账户授予此前缀的对象读取权限。页面「从文件床拉取」接收相对此前缀的对象路径，单个对象最大 128 MiB。此功能可以独立于 OBS 工作区模式启用。
+
+需要网页启用 7-Zip 时，保持 `SEVENZIP_PATH` 留空，并设置 `UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY=approved-7zip.json`。由获授权的文件床发布者上传二进制和这个 JSON 文件：
+
+```json
+{
+  "binaries": ["<已核验的 64 位小写 SHA-256>"],
+  "dlls": []
+}
+```
+
+清单可以批准多个版本。Windows 完整版的配套 `7z.dll` 按同样方式加入 `dlls`。发布者可更新清单供下一次网页操作读取。管理员导入二进制后选中文件，点「启用此 7-Zip 版本」。服务核对清单、试跑，再切换原生压缩后端。其他导入文件可以复制或移动到运维目录中的目标位置。
+
+文件读写 API 使用独立管理前缀。先用 `GET /admin/v1/server-files?path=` 获取目录及 `instance`，后续写请求带上该值。如果负载均衡把请求转到另一副本，服务返回 409，管理员刷新后可看到当前命中的实例。各副本磁盘独立时，分别从各自的管理入口安装。
 
 ### 源码运行（Windows / WSL / Linux）
 
