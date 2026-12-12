@@ -44,11 +44,12 @@ def _network_key(host: str) -> str:
     return str(ip)
 
 
-def _addresses(host: str, port: int, blocked_hosts: tuple[str, ...] = ()) -> list[str]:
+def _addresses(host: str, port: int, blocked_hosts: tuple[str, ...] = (), *, lookup=None) -> list[str]:
     blocked = {_network_key(name) for name in blocked_hosts}
     if _network_key(host) in blocked:
         raise ValueError("下载地址被网络策略拒绝：主机命中 UMEKO_DOWNLOAD_BLOCKED_HOSTS 黑名单")
-    addresses = list(dict.fromkeys(item[4][0] for item in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
+    resolver = lookup or socket.getaddrinfo
+    addresses = list(dict.fromkeys(item[4][0] for item in resolver(host, port, type=socket.SOCK_STREAM)))
     for address in addresses:
         key = _network_key(address)
         if key in blocked:
@@ -63,6 +64,16 @@ def _addresses(host: str, port: int, blocked_hosts: tuple[str, ...] = ()) -> lis
     return addresses
 
 
+def download_tls_context(host: str, config: DownloadConfig) -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    if host in config.insecure_tls_hosts:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    elif config.ca_file:
+        context.load_verify_locations(cafile=config.ca_file)
+    return context
+
+
 def _open(url: str, config: DownloadConfig = DownloadConfig()):
     if not isinstance(url, str) or not url or any(char.isspace() for char in url):
         raise ValueError("请提供有效的 HTTP/HTTPS 文件网址")
@@ -73,14 +84,7 @@ def _open(url: str, config: DownloadConfig = DownloadConfig()):
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     addresses = _addresses(host, port, config.blocked_hosts)
     if parsed.scheme == "https":
-        context = ssl.create_default_context()
-        if host in config.insecure_tls_hosts:
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-        elif config.ca_file:
-            # Append the enterprise CA; keep public roots and hostname verification.
-            context.load_verify_locations(cafile=config.ca_file)
-        connection = http.client.HTTPSConnection(host, port, timeout=10, context=context)
+        connection = http.client.HTTPSConnection(host, port, timeout=10, context=download_tls_context(host, config))
     else:
         connection = http.client.HTTPConnection(host, port, timeout=10)
 

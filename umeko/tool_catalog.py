@@ -11,6 +11,7 @@ TOOL_CATALOG = (
     ("file_operate", "文件与目录管理", "Manage files and directories", "files"),
     ("archive_tool", "压缩与解压", "Create and extract archives", "files"),
     ("fetch_url", "读取网页与下载文件", "Fetch web pages and download files", "files"),
+    ("playwright_browser", "浏览器操作", "Browser automation", "files"),
     ("read_image", "读取图片", "Read images", "vision"),
     ("image_reasoning", "图像推理", "Image reasoning", "vision"),
     ("list_skill_packs", "列出技能包", "List skill packs", "skills"),

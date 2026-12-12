@@ -15,6 +15,7 @@ from umeko.llm import LLMClient
 from umeko.server.admin import create_admin_app
 from umeko.server.app import create_app
 from umeko.skills import build_file_tools
+from umeko.skills.browser import BrowserSession
 from umeko.tool_catalog import CONFIGURABLE_TOOLS, REQUIRED_TOOLS
 
 REAL_CHAT = UmekoAgent.chat
@@ -71,6 +72,25 @@ def test_global_dispatch_personal_grants_and_roles(access):
     assert "write_file" not in e.store.effective_tool_names(e.owner["id"])
 
 
+def test_browser_dispatch_applies_to_new_sessions_and_respects_revocation(tmp_path):
+    base = Settings(ModelConfig("fixture", "fixture-only", "http://unused.invalid"))
+    disabled = create_app(base, data_root=tmp_path / "disabled")
+    enabled = create_app(replace(base, browser_enabled=True), data_root=tmp_path / "enabled")
+    name = "playwright_browser"
+    for app, expected in ((disabled, False), (enabled, True)):
+        service, store = app.state.agent_service, app.state.store
+        owner = store.create_user("browser-user", "fixture-password")
+        first = service.create_session(user_id=owner["id"])
+        second = service.create_session(user_id=owner["id"])
+        assert (name in first.agent._skills) == (name in second.agent._skills) == expected
+        assert name not in second.agent._subagent._skills
+        store.set_tool_dispatch(name, False)
+        assert "权限" in second.agent._execute(name, '{"action":"snapshot"}')
+        fresh = service.create_session(user_id=owner["id"])
+        assert name not in fresh.agent._skills
+        service.evict_all_sessions()
+
+
 def test_next_run_rebuilds_existing_session_after_permissions_change(access, monkeypatch):
     e = access
     state = e.service.create_session(user_id=e.owner["id"])
@@ -116,7 +136,12 @@ def test_catalog_matches_native_tool_implementations(access):
     state = access.service.create_session(user_id=access.owner["id"])
     tools = build_file_tools(state.session, SimpleNamespace(add=lambda p: ""), vision_llm=object(),
                              command_runner=SimpleNamespace(run=lambda command: ""))
-    assert {tool.name for tool in tools} | {"delegate_task", "submit_results"} == CONFIGURABLE_TOOLS | REQUIRED_TOOLS
+    browser = BrowserSession(state.root, state.agent.settings.download, sandbox=True)
+    try:
+        names = {tool.name for tool in tools} | {browser.tool().name, "delegate_task", "submit_results"}
+        assert names == CONFIGURABLE_TOOLS | REQUIRED_TOOLS
+    finally:
+        browser.close()
 
 
 @pytest.mark.parametrize("current_flag", [None, False, True])

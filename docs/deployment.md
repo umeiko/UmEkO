@@ -656,6 +656,27 @@ UMEKO_DOWNLOAD_BLOCKED_HOSTS=restricted.example.internal,10.0.0.8
 不会自动以不校验方式重试。`TLS_ERROR` 表示其他 TLS 握手错误，`DNS_ERROR` 表示解析失败，
 `DOWNLOAD_TIMEOUT` 表示连接或读取超时。错误详情不会包含下载网址中的查询令牌。
 
+## 无头浏览器
+
+用以下命令安装浏览器依赖和与 Playwright 匹配的 Chromium。
+
+```sh
+python -m pip install '.[server,browser]'
+python -m playwright install chromium --only-shell
+```
+
+Linux 容器需要 Chromium 系统库。可使用 [Playwright 官方 Python 镜像](https://playwright.dev/python/docs/docker)，
+镜像及 Python SDK 使用同一版本，本项目固定 `1.62.0`。
+配置 `UMEKO_BROWSER_ENABLED=true` 后重启服务，并在管理页的工具权限中允许 `playwright_browser`。
+模型可在当前会话打开 HTTP/HTTPS 网页、填写输入框、点击、返回上一页和截图。截图保存在会话的 `generate/`。
+
+Chromium 默认启用沙箱。Linux 容器使用非 root 用户并配置 Chromium 所需的用户命名空间和 seccomp 权限。
+由独立、隔离的运行环境提供进程防护时，可显式设置 `UMEKO_BROWSER_SANDBOX=false`。
+
+浏览器和 `fetch_url` 共用[下载网络配置](#download-network)。浏览器的网页请求和重定向经过会话内转发器，
+使用服务进程的 DNS 和 TCP 直连，按目标主机应用 CA、TLS 例外和黑名单。浏览器转发器对上游使用 HTTP/1.1。
+模型 Provider 的代理只作用于模型接口。企业 CA 用容器内的 PEM 路径配置，修改后重启服务。
+
 ## 验证
 
 部署完成后，从真实浏览器入口验证，而不只检查后端端口：

@@ -10,6 +10,7 @@ import os
 import ipaddress
 import re
 import ssl
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
@@ -87,6 +88,8 @@ class Settings:
     replica_mode: bool = False
     replica_data_volume_id: str | None = None
     replica_skills_volume_id: str | None = None
+    browser_enabled: bool = False
+    browser_sandbox: bool = True
 
     def update_public_url(self, value: str) -> None:
         """Apply a trusted, process-local public URL without changing the route prefix."""
@@ -107,8 +110,8 @@ def normalize_base_path(value: str, setting_name: str = "UMEKO_BASE_PATH") -> st
     return value
 
 
-def _load_ca_file(env_path: Path, setting_name: str) -> str | None:
-    value = (os.getenv(setting_name) or "").strip()
+def _load_ca_file(env_path: Path, setting_name: str, values: Mapping[str, str | None] = os.environ) -> str | None:
+    value = (values.get(setting_name) or "").strip()
     if not value:
         return None
     path = Path(value).expanduser()
@@ -137,12 +140,20 @@ def normalize_download_host(value: str) -> str:
     return value
 
 
-def _load_download_hosts(setting_name: str) -> tuple[str, ...]:
+def _load_download_hosts(setting_name: str, values: Mapping[str, str | None]) -> tuple[str, ...]:
     try:
         return tuple(dict.fromkeys(normalize_download_host(host) for host in
-                                   os.getenv(setting_name, "").split(",") if host.strip()))
+                                   (values.get(setting_name) or "").split(",") if host.strip()))
     except ValueError as exc:
         raise RuntimeError(f"{setting_name}：{exc}") from exc
+
+
+def load_download_config(env_path: Path, values: Mapping[str, str | None] = os.environ) -> DownloadConfig:
+    return DownloadConfig(
+        ca_file=_load_ca_file(env_path, "UMEKO_DOWNLOAD_CA_FILE", values),
+        blocked_hosts=_load_download_hosts("UMEKO_DOWNLOAD_BLOCKED_HOSTS", values),
+        insecure_tls_hosts=_load_download_hosts("UMEKO_DOWNLOAD_TLS_INSECURE_HOSTS", values),
+    )
 
 
 def normalize_public_url(value: str, base_path: str) -> str:
@@ -206,17 +217,15 @@ def load_settings(env_path: str | Path | None = None, data_root: str | Path | No
         context_window=max(1, int(os.getenv("TEXT_MODEL_CONTEXT_WINDOW", "128000"))),
         base_path=normalize_base_path(os.getenv("UMEKO_BASE_PATH", "")),
         admin_base_path=normalize_base_path(os.getenv("UMEKO_ADMIN_BASE_PATH", ""), "UMEKO_ADMIN_BASE_PATH"),
-        download=DownloadConfig(
-            ca_file=_load_ca_file(Path(env_path), "UMEKO_DOWNLOAD_CA_FILE"),
-            blocked_hosts=_load_download_hosts("UMEKO_DOWNLOAD_BLOCKED_HOSTS"),
-            insecure_tls_hosts=_load_download_hosts("UMEKO_DOWNLOAD_TLS_INSECURE_HOSTS"),
-        ),
+        download=load_download_config(env_path),
         data_root=str(root.resolve()),
         database_url=os.getenv("UMEKO_DATABASE_URL", "").strip() or None,
         registry_managed=True,
         ui_dir=ui_dir or None,
         serve_ui=serve_ui in {"true", "1"},
         replica_mode=replica_mode in {"true", "1"},
+        browser_enabled=os.getenv("UMEKO_BROWSER_ENABLED", "false").strip().lower() in {"true", "1"},
+        browser_sandbox=os.getenv("UMEKO_BROWSER_SANDBOX", "true").strip().lower() not in {"false", "0"},
         replica_data_volume_id=load_replica_volume_id("UMEKO_REPLICA_DATA_VOLUME_ID"),
         replica_skills_volume_id=load_replica_volume_id("UMEKO_REPLICA_SKILLS_VOLUME_ID"),
         max_subagent_tool_iterations=max(
