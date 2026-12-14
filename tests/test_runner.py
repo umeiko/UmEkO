@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 from umeko import events as ev
+from umeko.agent import UmekoAgent
+from umeko.config import ModelConfig, Settings
 from umeko.runner import TERMINAL_STATUSES, Run, RunManager
 
 
@@ -68,22 +71,7 @@ def test_manager_create_submit_get_cancel():
 
 def test_agent_event_fanout():
     """UmekoAgent 的 on_event 与旧回调扇出同一份事件（不触发 LLM，只测装配）。"""
-    from types import SimpleNamespace
-
-    from umeko.agent import UmekoAgent
-    from umeko.config import DownloadConfig
-
-    settings = SimpleNamespace(  # 只喂 __init__ 真正读到的字段
-        text_model=SimpleNamespace(),
-        text_model_vision=False,
-        vision_model=None,
-        sub_model=None,
-        sub_model_vision=False,
-        context_window=10000,
-        max_tool_iterations=3,
-        max_subagent_tool_iterations=3,
-        download=DownloadConfig(),
-    )
+    settings = Settings(ModelConfig("fixture", "", "https://models.example.invalid"))
     session = SimpleNamespace(
         output_dir=None,
         create_skill=lambda **kw: "ok",
