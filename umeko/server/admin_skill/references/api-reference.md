@@ -2,7 +2,7 @@
 
 > 自动生成：请修改源码或生成器，不直接编辑本文件。
 
-共 **87** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
+共 **92** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
 
 路径为应用内部路由；带前缀部署时在公共 URL 前加 `UMEKO_ADMIN_BASE_PATH`。认证与操作行为来自运行时管理契约。
 
@@ -16,6 +16,7 @@
 | POST | `/admin/login` | 管理员登录 |
 | POST | `/admin/logout` | 退出管理员登录 |
 | GET | `/admin/v1/me` | 当前管理员 |
+| GET | `/admin/v1/version` | 查看实例构建版本 |
 | GET | `/admin/v1/resources` | 资源监控 |
 | GET | `/admin/v1/resources/workspace-cleanup` | 读取工作区清理设置 |
 | POST | `/admin/v1/resources/workspace-cleanup` | 手动清理机器工作区 |
@@ -27,6 +28,10 @@
 | POST | `/admin/v1/server-files/operation` | 复制、移动或新建运维文件夹 |
 | POST | `/admin/v1/server-files/import-obs` | 从运维 OBS 文件床导入 |
 | POST | `/admin/v1/server-files/sevenzip` | 启用已批准的 7-Zip |
+| GET | `/admin/v1/browser` | 读取无头浏览器配置 |
+| PUT | `/admin/v1/browser` | 保存无头浏览器配置 |
+| POST | `/admin/v1/browser/probe` | 测试无头浏览器 |
+| GET | `/admin/v1/browser/probe/{probe_id}` | 查询浏览器测试结果 |
 | GET | `/admin/v1/service-accounts` | 服务账号列表 |
 | POST | `/admin/v1/service-accounts` | 创建服务账号 |
 | GET | `/admin/v1/service-access` | 读取机器接入方式 |
@@ -152,6 +157,19 @@
 | 响应码 | 内容 |
 | --- | --- |
 | 200 | application/json: object |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/version
+
+查看实例构建版本
+
+认证：`umeko_admin` Cookie。
+
+读取当前实例镜像内的应用版本、Git 提交、分支和 UTC 构建时间。未注入构建信息时提交和分支为 unknown，构建时间为 null。
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: BuildInfo |
 | 401 | 未登录、会话失效或不是管理员。 |
 
 ## GET /admin/v1/resources
@@ -344,6 +362,73 @@ operation 支持 cp、mv、mkdir。路径相对运维根，目标为完整相对
 | 响应码 | 内容 |
 | --- | --- |
 | 200 | application/json: object |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/browser
+
+读取无头浏览器配置
+
+认证：`umeko_admin` Cookie。
+
+返回开关、Chrome 路径、文件床来源和已固定的 SHA-256，以及当前实例的依赖、沙箱和允许目录。读取配置不会下载或启动浏览器。
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: BrowserSettings |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## PUT /admin/v1/browser
+
+保存无头浏览器配置
+
+认证：`umeko_admin` Cookie。
+
+完整替换配置。obs_key 为空时 executable_path 是允许目录中的绝对路径，留空使用 Playwright 默认内核。填写 obs_key 时可选填解压后的相对路径。启用文件床内核会固定发布者批准的 SHA-256。可传测试结果的 expected_sha256 防止版本变化，摘要不符时返回 409。保存不启动内核，新任务和已有会话的下一轮生效，仍受工具权限控制。
+
+请求体：必填。
+
+`application/json` → `BrowserUpdate`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: BrowserSettings |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## POST /admin/v1/browser/probe
+
+测试无头浏览器
+
+认证：`umeko_admin` Cookie。
+
+返回 202 和 id。在当前实例启动隔离浏览器并渲染本地测试页，按 id 轮询结果。文件床版本按需下载、校验和缓存。测试不更新生效配置，不调用模型。
+
+请求体：必填。
+
+`application/json` → `BrowserConfig`
+
+| 响应码 | 内容 |
+| --- | --- |
+| 202 | application/json: BrowserProbe |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## GET /admin/v1/browser/probe/{probe_id}
+
+查询浏览器测试结果
+
+认证：`umeko_admin` Cookie。
+
+任一副本可查。running 继续轮询，succeeded 返回版本、路径和实例，failed 查看 error。提交后 10 分钟过期，过期或不存在返回 404。
+
+| 参数 | 位置 | 必填 | 类型与约束 |
+| --- | --- | --- | --- |
+| `probe_id` | path | 是 | `{"title": "Probe Id", "type": "string"}` |
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: BrowserProbe |
 | 422 | application/json: HTTPValidationError |
 | 401 | 未登录、会话失效或不是管理员。 |
 

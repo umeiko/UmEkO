@@ -1,6 +1,7 @@
 """Bounded, session-local Chromium automation for the main agent."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from importlib import import_module
@@ -36,10 +37,12 @@ def _destination(url: str) -> str:
 
 
 class BrowserSession:
-    def __init__(self, output_root: Path, config: DownloadConfig, *, sandbox: bool):
+    def __init__(self, output_root: Path, config: DownloadConfig, *, sandbox: bool,
+                 executable: Callable[[], str | None] | None = None):
         self._output_root = output_root
         self._config = config
         self._sandbox = sandbox
+        self._executable = executable
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="umeko-browser")
         self._playwright = None
         self._browser = None
@@ -74,21 +77,26 @@ class BrowserSession:
                 raise ValueError("控件序号必须是 0 到 99 的整数。")
             address = _destination(url) if action == "open" else ""
             control = (role or ("button" if action == "click" else "textbox"), name, index)
-            result = self._worker.submit(self._perform, action, address, control, text, key).result(timeout=27)
-        except (ValueError, RuntimeError, TimeoutError) as exc:
+            timeout = 360 if self._page is None and self._executable else 27
+            result = self._worker.submit(self._perform, action, address, control, text, key).result(timeout=timeout)
+        except TimeoutError:
+            result = "错误：浏览器操作超时。"
+        except (ValueError, RuntimeError) as exc:
             result = f"错误：浏览器操作失败。{exc}"
         return result
 
     def _ensure_page(self) -> None:
         if self._page is None:
             if find_spec("playwright") is None or find_spec("cryptography") is None:
-                raise RuntimeError("请安装 UmEkO 的 browser 可选依赖和对应的 Chromium。")
+                raise RuntimeError("服务镜像缺少 browser 可选依赖，请安装 Playwright 和 cryptography。")
+            executable_path = self._executable() if self._executable else None
             playwright_api = import_module("playwright.sync_api")
             transport = import_module("umeko.skills.browser_transport")
             self._proxy = transport.BrowserProxy(self._config)
             try:
                 self._playwright = playwright_api.sync_playwright().start()
                 self._browser = self._playwright.chromium.launch(
+                    executable_path=executable_path,
                     headless=True, timeout=10000, chromium_sandbox=self._sandbox,
                     proxy={"server": self._proxy.url, "bypass": "<-loopback>"},
                     args=["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
@@ -102,7 +110,29 @@ class BrowserSession:
                 self._page.set_default_navigation_timeout(12000)
             except playwright_api.Error as exc:
                 self._close()
-                raise RuntimeError("Chromium 启动失败，请检查浏览器安装和容器沙箱配置。") from exc
+                missing = re.search(r"error while loading shared libraries: ([a-zA-Z0-9._+-]+)", str(exc))
+                reason = "请检查内核版本、操作系统依赖、执行权限和容器沙箱配置。"
+                if missing:
+                    reason = f"容器缺少系统库 {missing.group(1)}。"
+                elif "Executable doesn't exist" in str(exc):
+                    reason = "找不到默认内核，请在「服务器文件 → 无头浏览器」指定内核。"
+                raise RuntimeError(f"Chromium 启动失败。{reason}") from exc
+
+    def probe(self) -> str:
+        """Use the same launch options as a session, without any external navigation."""
+        return self._worker.submit(self._probe).result(timeout=30)
+
+    def _probe(self) -> str:
+        self._ensure_page()
+        playwright_api = import_module("playwright.sync_api")
+        try:
+            self._page.set_content("<title>UmEkO</title><p>Browser probe</p>")
+            title = self._page.title()
+        except playwright_api.Error as exc:
+            raise RuntimeError("浏览器测试页加载失败。") from exc
+        if title != "UmEkO":
+            raise RuntimeError("浏览器未能渲染测试页。")
+        return self._browser.version
 
     def _perform(self, action, address, control, text, key):
         self._ensure_page()

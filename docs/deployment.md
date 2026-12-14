@@ -1,5 +1,7 @@
 # 启动与生产部署指南
 
+容器部署请先读 [Docker 部署](docker.md)，其中包括镜像构建、持久化目录和管理端口映射。
+
 本指南适用于当前源码和由当前源码构建的 exe。旧版发布包需确认是否已经包含 Provider 配置迁移、运行时前缀和模型 CA 支持。
 
 ## 首次启动
@@ -656,18 +658,53 @@ UMEKO_DOWNLOAD_BLOCKED_HOSTS=restricted.example.internal,10.0.0.8
 不会自动以不校验方式重试。`TLS_ERROR` 表示其他 TLS 握手错误，`DNS_ERROR` 表示解析失败，
 `DOWNLOAD_TIMEOUT` 表示连接或读取超时。错误详情不会包含下载网址中的查询令牌。
 
-## 无头浏览器
+## 无头浏览器 {#headless-browser}
 
-用以下命令安装浏览器依赖和与 Playwright 匹配的 Chromium。
+### 无需登录容器的部署
+
+构建镜像时安装 Python 依赖和 Chromium 所需的系统库。使用文件床时同时安装 OBS 支持和原生 7-Zip。
+浏览器内核可在服务上线后通过管理页加载。服务启动、健康检查、建立会话和读取配置均不检查内核是否存在。
 
 ```sh
-python -m pip install '.[server,browser]'
-python -m playwright install chromium --only-shell
+python -m pip install '.[server,browser,obs]'
 ```
 
-Linux 容器需要 Chromium 系统库。可使用 [Playwright 官方 Python 镜像](https://playwright.dev/python/docs/docker)，
+可使用 [Playwright 官方 Python 镜像](https://playwright.dev/python/docs/docker)，
 镜像及 Python SDK 使用同一版本，本项目固定 `1.62.0`。
-配置 `UMEKO_BROWSER_ENABLED=true` 后重启服务，并在管理页的工具权限中允许 `playwright_browser`。
+登录管理页，打开「服务器文件 → 无头浏览器」。`UMEKO_BROWSER_ENABLED` 仅提供初始值，默认关闭。
+在线保存的设置存入数据库并覆盖此默认值。可在以下三种来源间切换。
+
+| 来源 | 配置方式 |
+| --- | --- |
+| Playwright 默认内核 | 在镜像构建阶段用 `python -m playwright install chromium --only-shell` 准备配套内核，或使用带配套内核的镜像。 |
+| 容器内已有路径 | 填写可执行文件绝对路径，如 `/usr/bin/chromium`。可提前保存，所有副本应在相同路径提供同一版本。面板列出允许目录，可通过 `UMEKO_BROWSER_DIR` 增加一个受部署方控制的安装目录，禁止指向会话、暂存或用户可写目录。 |
+| 文件床按需加载 | 从已配置的运维 OBS 前缀选择完整的内核包，各实例首次使用时分别下载并缓存。适用于无共享磁盘的容器。 |
+
+### 文件床发布
+
+1. 复用服务器文件管理的 `UMEKO_ADMIN_FILES_OBS_BUCKET`、`UMEKO_ADMIN_FILES_OBS_PREFIX` 和 `UMEKO_OBS_*` 连接配置。将批准清单的写权限仅授予受信任的发布者，服务只需读取和列举权限。
+2. 上传适配镜像系统与 CPU 架构的完整内核包，建议按版本使用独立对象名。保留同目录的 `icudtl.dat`、资源包和动态库。自包含二进制也可以作为单文件发布。内核入口支持至多 384 MiB 的对象，原生 7-Zip 解压上限为 512 MiB、5000 项，包内不能包含链接。
+3. 对**上传对象的原始字节**计算 SHA-256。发布者在同一运维前缀放置 `browser-approved.json`，格式为对象相对路径到 64 位十六进制摘要的映射。下面是格式示例，请换成实际摘要。要使用其他清单名，部署时设置 `UMEKO_ADMIN_BROWSER_APPROVAL_KEY`。
+
+```json
+{
+  "releases/chromium.zip": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+4. 在「无头浏览器」选择「文件床按需加载」，点「浏览文件床」选定对象，或直接填对象相对路径。无需先拉取到普通运维目录。单个入口自动识别，若有多个入口，填写解压后的相对路径，如 `bin/chrome-headless-shell`。解压时会移除单层外包装目录。
+5. 点「测试启动」。后台按候选配置运行真实 Chromium 渲染本地页，返回命中实例、版本、路径和摘要。测试不改当前配置。确认后勾选「启用浏览器工具」并保存，同时在工具权限里允许 `playwright_browser`。新任务和已有会话的下一轮使用新设置，正在执行的任务不受影响。
+
+保存文件床配置时只读批准清单并固定摘要。各实例按需校验下载内容，再将内核发布到私有的
+`UMEKO_DATA_ROOT/browser-runtime/<sha256>/`。缓存丢失后会重新拉取。更换文件后应更新清单并重新保存，
+已有配置不会自动切到新版本。要停用时在管理页关闭并保存即可。移除清单项不能停用已固定的版本。
+要回滚，重新选择此前仍被批准的对象并保存。单次测试只覆盖收到请求的实例。
+
+管理 API 使用独立的管理基址。用 `GET /admin/v1/browser` 回读配置，`PUT /admin/v1/browser` 完整保存。
+以 `{"enabled":true,"obs_key":"releases/chromium.zip","executable_path":""}` 调用
+`POST /admin/v1/browser/probe`，收到 202 后用 `GET /admin/v1/browser/probe/{id}` 轮询。
+结果可跨副本查询，10 分钟后过期。通过后把返回的 `sha256` 作为保存请求的 `expected_sha256`，若批准版本已变，重新测试。
+
 模型可在当前会话打开 HTTP/HTTPS 网页、填写输入框、点击、返回上一页和截图。截图保存在会话的 `generate/`。
 
 Chromium 默认启用沙箱。Linux 容器使用非 root 用户并配置 Chromium 所需的用户命名空间和 seccomp 权限。

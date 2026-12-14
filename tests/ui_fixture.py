@@ -126,7 +126,11 @@ def configure_filebed_fixture():
     with BytesIO() as buffer:
         Image.new("RGB", (96, 64), (80, 150, 137)).save(buffer, format="PNG")
         picture = buffer.getvalue()
-    content = {"releases/readme.html": b"<b>Release notes</b>\n", "releases/sample.png": picture}
+    content = {
+        "releases/readme.html": b"<b>Release notes</b>\n", "releases/sample.png": picture,
+        "releases/chromium.zip": b"fixture",
+        "browser-approved.json": json.dumps({"releases/chromium.zip": "a" * 64}).encode(),
+    }
 
     class Filebed:
         prefix = "browser-fixture"
@@ -153,6 +157,7 @@ def configure_filebed_fixture():
 
     os.environ["UMEKO_ADMIN_FILES_OBS_BUCKET"] = "synthetic-filebed"
     os.environ["UMEKO_ADMIN_FILES_OBS_PREFIX"] = "browser-fixture"
+    os.environ["UMEKO_ADMIN_BROWSER_APPROVAL_KEY"] = "browser-approved.json"
     ObsObjects.configured = staticmethod(lambda **options: Filebed())
 
 

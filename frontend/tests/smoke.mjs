@@ -31,6 +31,66 @@ async function screenshot(page, name, prefix) {
     path: path.join(screenshotDir, name + (prefix ? '-prefix' : '') + '.png'),
   });
 }
+async function checkBrowserSettings(page, context, adminBase, prefix) {
+  const api = adminBase + '/admin/v1/browser';
+  const button = page.getByRole('button', { name: '无头浏览器' });
+  const dialog = page.getByRole('dialog', { name: '无头浏览器' });
+  await page.locator('#tab-server-files').click();
+  await button.click();
+  await dialog.locator('#browser-enabled').check();
+  const save = async (expected) => {
+    const response = page.waitForResponse((r) => r.url() === api && r.request().method() === 'PUT');
+    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    assert.equal((await response).status(), expected);
+  };
+  await dialog.locator('#browser-source').selectOption('local');
+  await dialog.locator('#chrome-path').fill('../invalid');
+  await save(400);
+  await dialog.getByRole('alert').waitFor();
+  await dialog.locator('#browser-source').selectOption('obs');
+  await dialog.getByRole('button', { name: '浏览文件床' }).click();
+  const picker = page.getByRole('dialog', { name: '文件床浏览与预览' });
+  await picker.getByRole('button', { name: '打开目录 releases' }).click();
+  await picker.getByRole('button', { name: /chromium.zip/ }).click();
+  await picker.getByRole('button', { name: '选择此内核' }).click();
+  assert.equal(await dialog.locator('#browser-key').inputValue(), 'releases/chromium.zip');
+  assert.deepEqual(Object.keys(JSON.parse(await dialog.locator('details pre').textContent())), [
+    'releases/chromium.zip',
+  ]);
+  await save(200);
+  await dialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.locator('#tab-server-files').click();
+  await button.click();
+  await dialog.locator('#browser-key').waitFor();
+  assert.equal(await dialog.locator('#browser-enabled').isChecked(), true);
+  assert.equal(await dialog.locator('#browser-key').inputValue(), 'releases/chromium.zip');
+  await screenshot(page, 'admin-browser-runtime', prefix);
+  await dialog.locator('#browser-source').selectOption('auto');
+  if (process.env.UMEKO_TEST_BROWSER === '1') {
+    const started = page.waitForResponse((r) => r.url() === api + '/probe');
+    await dialog.getByRole('button', { name: '测试启动' }).click();
+    const response = await started;
+    assert.equal(response.status(), 202);
+    const statusUrl = api + '/probe/' + (await response.json()).id;
+    await dialog.getByText(/测试通过/).waitFor();
+    assert.equal((await (await context.request.get(statusUrl)).json()).status, 'succeeded');
+    assert.equal((await (await context.request.get(api)).json()).obs_key, 'releases/chromium.zip');
+    await screenshot(page, 'admin-browser-probe', prefix);
+  }
+  await dialog.locator('#browser-enabled').uncheck();
+  await save(200);
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal((await (await context.request.get(api)).json()).enabled, false);
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.locator('#l-user').waitFor();
+  assert.equal((await context.request.get(api)).status(), 401);
+  assert.equal((await context.request.put(api, { data: { enabled: true } })).status(), 401);
+  assert.equal(
+    (await context.request.post(api + '/probe', { data: { enabled: true } })).status(),
+    401,
+  );
+}
 async function checkServerFiles(page, context, adminBase) {
   const api = adminBase + '/admin/v1/server-files';
   await page.locator('#tab-server-files').click();
@@ -1061,7 +1121,9 @@ try {
         '--public-url',
         publicBase,
         ...(process.env.UMEKO_UI_FOCUS === 'guide' ? ['--configure-public-url'] : []),
-        ...(process.env.UMEKO_UI_FOCUS === 'obs-preview' ? ['--filebed-fixture'] : []),
+        ...(['obs-preview', 'browser-runtime'].includes(process.env.UMEKO_UI_FOCUS)
+          ? ['--filebed-fixture']
+          : []),
       ],
       {
         cwd: root,
@@ -1258,6 +1320,14 @@ try {
       );
       const adminCookie = (await context.cookies()).find((c) => c.name === 'umeko_admin');
       assert.equal(adminCookie.path, adminPrefix || '/');
+      if (process.env.UMEKO_UI_FOCUS === 'browser-runtime') {
+        await checkBrowserSettings(page, context, adminBase, prefix);
+        assert.deepEqual(errors, []);
+        console.log(
+          `Passed browser settings: ${adminPrefix || '/'} (picker, save, reload, logout)`,
+        );
+        continue;
+      }
       if (process.env.UMEKO_UI_FOCUS === 'obs-preview') {
         await checkFilebedPreview(page, context, adminBase, prefix);
         assert.deepEqual(errors, []);

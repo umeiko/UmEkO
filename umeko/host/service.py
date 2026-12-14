@@ -17,7 +17,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from urllib.parse import quote
 
@@ -32,6 +32,7 @@ from umeko.runner import Run, RunManager, TERMINAL_STATUSES
 from umeko.session import Session
 from umeko.tree import TreeNode, TreeBudget, build_tree, compile_filter
 from umeko.host.profile import CLOUD_PROFILE, Profile
+from umeko.host.browser_runtime import resolve_browser
 from umeko.skillpacks import parse_skill_pack_text, skill_packs_dir
 from umeko.skill_layout import checked, copy_package, entry_path, entries, file_metadata, migrate_library, slug
 from umeko.skill_security import ScriptTrust, guard_skill_write, protected_name
@@ -643,6 +644,9 @@ class AgentService:
             system_prompt += MACHINE_RESULTS_PROMPT
         submission = ResultSubmission(root) if machine_results else None
         tool_access = self.store.effective_tool_names(user_id)
+        browser_executable = None
+        if effective.browser_obs_key or effective.browser_executable_path:
+            browser_executable = partial(resolve_browser, effective, self.data_root)
         agent = UmekoAgent(
             effective,
             session,
@@ -661,6 +665,7 @@ class AgentService:
             on_event=on_event,
             allowed_tools=tool_access,
             tool_authorizer=lambda name: name in self.store.effective_tool_names(user_id),
+            browser_executable=browser_executable,
         )
         state = SessionState(
             session_id, _now(), root, session, agent, user_id=user_id, title=title,

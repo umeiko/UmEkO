@@ -90,6 +90,9 @@ uv run python -m umeko.local  --port 8765 # 本地模式（免登录）
 
 ## 启动与生产部署
 
+使用 [Docker Compose 部署](docs/docker.md) 时，复制 `docker.env.example` 为 `docker.env.local`，
+填写管理员用户名与密码，再运行 `docker compose up -d --build`。工作台和管理面默认仅在本机的 8080 和 9000 端口开放。
+
 完整步骤见 [启动与生产部署指南](docs/deployment.md)：首次配置、源码 / Windows exe 启动、旧配置迁移、NGINX / ALB 前缀、模型 CA、流式验收、数据持久化、备份升级和故障排查。
 [文档索引](docs/README.md) 也提供架构说明和本地代理实验入口。
 

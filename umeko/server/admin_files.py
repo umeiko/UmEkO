@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from umeko.file_operations import bounded_path, is_link, operate_files
+from umeko.host.browser_runtime import approval_key
 from umeko.host.obs_checkpoints import CheckpointError, ObsObjects
 from umeko.images import ImageInputError, image_data_url
 from umeko.sevenzip_runtime import install_seven_zip, managed_seven_zip, seven_zip_release_root
@@ -180,14 +181,15 @@ def _objects(bucket: str, prefix: str) -> ObsObjects:
 
 def _check_object_key(key: str, approval: str) -> str:
     relative = _relative(key)
-    if relative == approval:
+    if relative in {approval, approval_key()}:
         raise HTTPException(403, "该对象由文件床发布者维护")
     return relative
 
 
 def _entry_key(name: str, namespace: str, folder_prefix: str, approval: str) -> str | None:
     key = name.removeprefix(namespace).removesuffix("/")
-    if key == approval or not name.startswith(folder_prefix) or not name.removeprefix(folder_prefix).removesuffix("/"):
+    if (key in {approval, approval_key()} or not name.startswith(folder_prefix)
+            or not name.removeprefix(folder_prefix).removesuffix("/")):
         return None
     try:
         _relative(key)
@@ -362,6 +364,7 @@ def _validate_root(root: Path, skills: Path) -> None:
 def mount_admin_files(app, service) -> None:
     root = service.data_root / "ops-files"
     instance = uuid4().hex
+    app.state.files_instance = instance
     mutex = RLock()
 
     def check_instance(expected: str | None) -> None:

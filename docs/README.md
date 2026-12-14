@@ -1,5 +1,6 @@
 # 项目文档入口
 
+- [Docker 部署](docker.md) 涵盖单机 Compose、流水线构建、内网镜像与软件源、运行时浏览器和升级验收。
 - [启动与生产部署指南](deployment.md)：源码 / Windows exe 启动、Provider 与 `.env` 的分工、配置迁移、NGINX / ALB 前缀、模型 CA、流式验证、备份升级和常见故障。
 - [在线文档站](https://umeiko.github.io/UmEkO/)：[首页](index.md)、[快速上手](quickstart.md)。
 - [架构设计](architecture/index.md)：CLI、Web Server、API 服务与 MCP / A2A 接入。

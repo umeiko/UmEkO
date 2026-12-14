@@ -90,6 +90,9 @@ class Settings:
     replica_skills_volume_id: str | None = None
     browser_enabled: bool = False
     browser_sandbox: bool = True
+    browser_executable_path: str = ""
+    browser_obs_key: str = ""
+    browser_sha256: str = ""
 
     def update_public_url(self, value: str) -> None:
         """Apply a trusted, process-local public URL without changing the route prefix."""
@@ -275,6 +278,13 @@ def apply_overrides(settings: Settings, overrides: dict[str, str]) -> Settings:
         for k, v in overrides.items()
         if k in CONFIGURABLE_KEYS and str(v).strip()
     }
+    if "BROWSER_ENABLED" in overrides:
+        settings = replace(
+            settings, browser_enabled=overrides["BROWSER_ENABLED"] == "true",
+            browser_executable_path=overrides.get("BROWSER_EXECUTABLE_PATH", ""),
+            browser_obs_key=overrides.get("BROWSER_OBS_KEY", ""),
+            browser_sha256=overrides.get("BROWSER_SHA256", ""),
+        )
     if not o:
         return settings
     try:

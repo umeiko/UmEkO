@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import time
 from types import SimpleNamespace
 import zipfile
 
@@ -13,23 +14,27 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from umeko import archives
+from umeko.agent import UmekoAgent
 from umeko.config import ModelConfig, Settings
+from umeko.host.browser_runtime import resolve_browser
 from umeko.host.obs_checkpoints import CheckpointError
 from umeko.server import admin_files
 from umeko.server.admin import create_admin_app
 from umeko.server.app import create_app
+from umeko.skills.browser import BrowserSession
 
 
 @pytest.fixture(params=["", "/operations/console"])
-def files_admin(tmp_path, monkeypatch, request):
+def files_admin(tmp_path, monkeypatch, request, test_database_url):
     prefix = request.param
     monkeypatch.setenv("UMEKO_ADMIN_FILES_OBS_BUCKET", "test-artifacts")
     monkeypatch.setenv("UMEKO_ADMIN_FILES_OBS_PREFIX", "software")
     monkeypatch.setenv("UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY", "approved.json")
+    monkeypatch.setenv("UMEKO_ADMIN_BROWSER_APPROVAL_KEY", "browser-approved.json")
     monkeypatch.setenv("UMEKO_SEVENZIP_DIR", str(tmp_path / "runtime"))
     monkeypatch.delenv("SEVENZIP_PATH", raising=False)
     settings = Settings(ModelConfig("fixture", "synthetic-key", "https://models.example.invalid"),
-                        base_path="/example/workbench", admin_base_path=prefix)
+                        base_path="/example/workbench", admin_base_path=prefix, database_url=test_database_url)
     user = create_app(settings, data_root=tmp_path / "data", workspace_root=tmp_path / "output")
     service = user.state.agent_service
     store = service.store
@@ -146,6 +151,177 @@ def test_filebed_browse_and_preview_are_read_only(files_admin, object_store):
 def _login(client, prefix):
     result = client.post(prefix + "/admin/login", json={"username": "test_admin", "password": "fixture-password"})
     result.raise_for_status()
+
+
+def _browser_turn(service, session_id):
+    run = service.create_run(session_id, "browser fixture", [])
+    for _ in range(500):
+        if run.finished:
+            break
+        time.sleep(.01)
+    assert run.status == "completed"
+    return run.reply
+
+
+def _probe_browser(client, url, payload):
+    # TestClient waits for FastAPI background work after receiving the HTTP response.
+    response = client.post(url + "/probe", json=payload)
+    assert response.status_code == 202 and response.json()["status"] == "running"
+    result = client.get(url + "/probe/" + response.json()["id"]).raise_for_status().json()
+    assert result["instance"] == response.json()["instance"]
+    return result
+
+
+def test_browser_controls_are_admin_only_and_change_existing_sessions(files_admin, tmp_path, monkeypatch):
+    client, _, service, owner, prefix = files_admin
+    url = prefix + "/admin/v1/browser"
+    release = tmp_path / "browsers"
+    monkeypatch.setenv("UMEKO_BROWSER_DIR", str(release))
+    name = "chrome.exe" if os.name == "nt" else "chrome"
+    candidate = {"enabled": True, "executable_path": str(release / name)}
+
+    def report(agent, prompt, images=None):
+        if "playwright_browser" not in agent._skills:
+            return "disabled"
+        return agent.settings.browser_executable_path or "auto"
+
+    monkeypatch.setattr(UmekoAgent, "chat", report)
+    with client:
+        assert client.get(url).status_code == 401
+        assert client.put(url, json=candidate).status_code == 401
+        assert client.post(url + "/probe", json=candidate).status_code == 401
+        _login(client, prefix)
+        session = service.create_session(user_id=owner["id"])
+        assert _browser_turn(service, session.id) == "disabled"
+        for invalid in ("../" + name, str(tmp_path / name), str(release / "python"), str(service.data_root / name)):
+            assert client.put(url, json={"enabled": True, "executable_path": invalid}).status_code == 400
+        assert client.put(url, json={**candidate, "sandbox": False}).status_code == 422
+        assert client.put(url, json={**candidate, "args": []}).status_code == 422
+        assert client.put(url, content=json.dumps(candidate), headers={"Content-Type": "text/plain"}).status_code == 415
+        # The browser has not been installed yet. Startup, GET, PUT, and unrelated turns must still work.
+        client.put(url, json=candidate).raise_for_status()
+        assert client.get(url).json()["executable_path"] == candidate["executable_path"]
+        assert _browser_turn(service, session.id) == candidate["executable_path"]
+        assert _probe_browser(client, url, candidate)["status"] == "failed"
+        assert client.get(url).json()["enabled"]
+        client.put(url, json={"enabled": True}).raise_for_status()
+        assert _browser_turn(service, session.id) == "auto"
+        service.store.set_tool_dispatch("playwright_browser", False)
+        assert _browser_turn(service, session.id) == "disabled"
+        service.store.set_tool_dispatch("playwright_browser", True)
+        client.put(url, json={"enabled": False}).raise_for_status()
+        assert _browser_turn(service, session.id) == "disabled"
+        client.post(prefix + "/admin/logout").raise_for_status()
+        assert client.get(url).status_code == 401
+        service.evict_all_sessions()
+
+
+def test_browser_filebed_checks_approval_and_pins_each_replica(files_admin, object_store, tmp_path, monkeypatch):
+    client, _, service, owner, prefix = files_admin
+    url = prefix + "/admin/v1/browser"
+    key = "releases/native.bin"
+    approved = "browser-approved.json"
+    raw = object_store[key]
+    digest = hashlib.sha256(raw).hexdigest()
+    payload = {"enabled": True, "obs_key": key}
+    # Never launch a fixture executable.
+    monkeypatch.setattr(BrowserSession, "probe", lambda session: "test-version")
+    with client:
+        _login(client, prefix)
+        assert client.put(url, json={**payload, "sha256": digest}).status_code == 422
+        assert client.put(url, json={**payload, "obs_key": "../kernel.zip"}).status_code == 400
+        assert client.put(url, json=payload).status_code == 400
+        object_store[approved] = json.dumps({key: digest}).encode()
+        preview = prefix + "/admin/v1/server-files/obs/preview"
+        assert client.get(preview, params={"key": approved}).status_code == 403
+        object_store[key] = b"replaced"
+        assert "SHA-256" in _probe_browser(client, url, payload)["error"]
+        assert not client.get(url).json()["enabled"]
+        object_store[key] = raw
+        probe = _probe_browser(client, url, payload)
+        assert probe["status"] == "succeeded"
+        assert probe["version"] == "test-version" and probe["sha256"] == digest
+        assert not client.get(url).json()["enabled"]
+        assert client.put(url, json={**payload, "expected_sha256": "0" * 64}).status_code == 409
+        saved = client.put(url, json={**payload, "expected_sha256": digest}).raise_for_status().json()
+        assert saved["sha256"] == digest
+        effective = service.effective_settings_for(owner["id"])
+        replica = tmp_path / "fresh"
+        assert not replica.exists()
+        object_store[key] = b"new version"
+        assert resolve_browser(effective, service.data_root) == probe["executable_path"]
+        with pytest.raises(ValueError, match="SHA-256"):
+            resolve_browser(effective, replica)
+        object_store[key] = raw
+        binary = Path(resolve_browser(effective, replica))
+        assert binary.is_relative_to(replica) and binary.read_bytes() == raw and os.access(binary, os.X_OK)
+        del object_store[approved]
+        client.put(url, json={**payload, "enabled": False}).raise_for_status()
+        assert not client.get(url).json()["enabled"]
+        probe_url = url + "/probe/" + probe["id"]
+        with service.store.connect() as db:
+            db.execute("UPDATE browser_probes SET expires_at=? WHERE id=?", ("2000-01-01", probe["id"]))
+        assert client.get(probe_url).status_code == 404
+        client.post(prefix + "/admin/logout").raise_for_status()
+        assert client.get(probe_url).status_code == 401
+
+
+def test_another_host_reads_browser_configuration_and_probe(files_admin, object_store, tmp_path, monkeypatch):
+    client, _, service, owner, prefix = files_admin
+    url = prefix + "/admin/v1/browser"
+    key = "releases/native.bin"
+    sha = hashlib.sha256(object_store[key]).hexdigest()
+    object_store["browser-approved.json"] = json.dumps({key: sha}).encode()
+    monkeypatch.setattr(BrowserSession, "probe", lambda session: "fixture-version")
+    data = tmp_path / "second-host" if service.settings.database_url else service.data_root
+    second = create_app(service.settings, data_root=data, workspace_root=tmp_path / "second-work")
+    host = second.state.agent_service
+    try:
+        with client, TestClient(create_admin_app(host.settings, host, host.store)) as other:
+            _login(client, prefix)
+            _login(other, prefix)
+            payload = {"enabled": True, "obs_key": key}
+            saved = client.put(url, json=payload).raise_for_status().json()
+            probe = _probe_browser(client, url, payload)
+            view = other.get(url).raise_for_status().json()
+            assert view["instance"] != saved["instance"] and view["sha256"] == saved["sha256"]
+            assert other.get(url + "/probe/" + probe["id"]).json() == probe
+            if data != service.data_root:
+                assert not (data / "browser-runtime").exists()
+            binary = Path(resolve_browser(host.effective_settings_for(owner["id"]), host.data_root))
+            assert binary.is_relative_to(data) and binary.read_bytes() == object_store[key]
+    finally:
+        host.run_manager.shutdown()
+
+
+def test_browser_archive_keeps_companion_files_and_checks_entry(files_admin, object_store):
+    client, _, service, owner, prefix = files_admin
+    key = "releases/shell.zip"
+    name = "chrome-headless-shell.exe" if os.name == "nt" else "chrome-headless-shell"
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as bundle:
+        bundle.writestr("container/bin/" + name, b"fixture")
+        bundle.writestr("container/bin/icudtl.dat", b"required data")
+    object_store[key] = content.getvalue()
+    digest = hashlib.sha256(object_store[key]).hexdigest()
+    object_store["browser-approved.json"] = json.dumps({key: digest}).encode()
+    url = prefix + "/admin/v1/browser"
+    with client:
+        _login(client, prefix)
+        payload = {"enabled": True, "obs_key": key}
+        for path in ("/outside/" + name, "../" + name, "bin/python"):
+            assert client.put(url, json={**payload, "executable_path": path}).status_code == 400
+        client.put(url, json=payload).raise_for_status()
+        assert not (service.data_root / "browser-runtime").exists()
+        try:
+            archives.seven_zip_binary()
+        except ValueError:
+            pytest.skip("Native 7-Zip is not installed")
+        binary = Path(resolve_browser(service.effective_settings_for(owner["id"]), service.data_root))
+        assert binary.read_bytes() == b"fixture"
+        assert binary.with_name("icudtl.dat").read_bytes() == b"required data"
+        client.put(url, json={**payload, "executable_path": "bin/" + name}).raise_for_status()
+        assert resolve_browser(service.effective_settings_for(owner["id"]), service.data_root) == str(binary)
 
 
 def test_admin_server_files_read_import_and_mutate(files_admin, object_store):

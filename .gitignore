@@ -1,5 +1,6 @@
 # 密钥与本地配置——严禁提交
 .env
+/umeko/_build_info.json
 *.local
 
 # 运行时数据（数据库含用户凭据与 Provider api_key，严禁提交）

@@ -6,6 +6,7 @@ import UiIcon from '../../shared/UiIcon.vue';
 import HelpTip from '../../shared/HelpTip.vue';
 import { api, ask, notify } from '../state.js';
 import ObsFileBrowser from '../components/ObsFileBrowser.vue';
+import BrowserSettings from '../components/BrowserSettings.vue';
 
 const { tr, date } = useAdminI18n();
 const endpoint = '/admin/v1/server-files';
@@ -14,6 +15,7 @@ const selected = ref(null);
 const busy = ref(false);
 const error = ref('');
 const browseObs = ref(false);
+const configureBrowser = ref(false);
 const cwd = computed(() => listing.value?.cwd ?? '');
 const parent = computed(() => cwd.value.split('/').slice(0, -1).join('/'));
 const here = (name) => [cwd.value, name].filter(Boolean).join('/');
@@ -120,6 +122,9 @@ onMounted(refresh);
         {{ tr('从文件床拉取') }}
       </button>
       <HelpTip :text="tr('文件床由部署方配置，路径相对于指定的 OBS 前缀。')" />
+      <button class="browser-settings" @click="configureBrowser = true">
+        {{ tr('无头浏览器') }}
+      </button>
     </div>
     <p v-if="error" class="feedback bad" role="alert">{{ error }}</p>
     <template v-if="listing">
@@ -190,6 +195,7 @@ onMounted(refresh);
       <p v-else class="empty">{{ tr('此目录暂无文件') }}</p>
     </template>
   </section>
+  <BrowserSettings v-model="configureBrowser" />
   <ObsFileBrowser
     v-model="browseObs"
     :instance="listing?.instance"
@@ -199,6 +205,9 @@ onMounted(refresh);
 </template>
 
 <style scoped>
+.browser-settings {
+  margin-inline-start: auto;
+}
 .server-actions,
 .server-location {
   flex-wrap: wrap;

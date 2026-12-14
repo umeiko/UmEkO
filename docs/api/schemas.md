@@ -1136,6 +1136,240 @@
 
 ## 管理服务
 
+### BrowserConfig
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "executable_path": {
+      "default": "",
+      "maxLength": 1024,
+      "title": "Executable Path",
+      "type": "string"
+    },
+    "obs_key": {
+      "default": "",
+      "maxLength": 1024,
+      "title": "Obs Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "title": "BrowserConfig",
+  "type": "object"
+}
+```
+
+### BrowserProbe
+
+```json
+{
+  "properties": {
+    "error": {
+      "default": "",
+      "title": "Error",
+      "type": "string"
+    },
+    "executable_path": {
+      "default": "",
+      "title": "Executable Path",
+      "type": "string"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "instance": {
+      "title": "Instance",
+      "type": "string"
+    },
+    "sha256": {
+      "default": "",
+      "title": "Sha256",
+      "type": "string"
+    },
+    "status": {
+      "default": "running",
+      "enum": [
+        "running",
+        "succeeded",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "version": {
+      "default": "",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "instance"
+  ],
+  "title": "BrowserProbe",
+  "type": "object"
+}
+```
+
+### BrowserSettings
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "allowed_directories": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Allowed Directories",
+      "type": "array"
+    },
+    "approval_key": {
+      "title": "Approval Key",
+      "type": "string"
+    },
+    "dependencies_installed": {
+      "title": "Dependencies Installed",
+      "type": "boolean"
+    },
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "executable_path": {
+      "default": "",
+      "maxLength": 1024,
+      "title": "Executable Path",
+      "type": "string"
+    },
+    "filebed_configured": {
+      "title": "Filebed Configured",
+      "type": "boolean"
+    },
+    "instance": {
+      "title": "Instance",
+      "type": "string"
+    },
+    "obs_key": {
+      "default": "",
+      "maxLength": 1024,
+      "title": "Obs Key",
+      "type": "string"
+    },
+    "sandbox": {
+      "title": "Sandbox",
+      "type": "boolean"
+    },
+    "sha256": {
+      "title": "Sha256",
+      "type": "string"
+    }
+  },
+  "required": [
+    "enabled",
+    "sha256",
+    "instance",
+    "sandbox",
+    "dependencies_installed",
+    "allowed_directories",
+    "filebed_configured",
+    "approval_key"
+  ],
+  "title": "BrowserSettings",
+  "type": "object"
+}
+```
+
+### BrowserUpdate
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "executable_path": {
+      "default": "",
+      "maxLength": 1024,
+      "title": "Executable Path",
+      "type": "string"
+    },
+    "expected_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expected Sha256"
+    },
+    "obs_key": {
+      "default": "",
+      "maxLength": 1024,
+      "title": "Obs Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "title": "BrowserUpdate",
+  "type": "object"
+}
+```
+
+### BuildInfo
+
+```json
+{
+  "properties": {
+    "branch": {
+      "default": "unknown",
+      "title": "Branch",
+      "type": "string"
+    },
+    "build_time": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Build Time"
+    },
+    "commit": {
+      "default": "unknown",
+      "title": "Commit",
+      "type": "string"
+    },
+    "version": {
+      "default": "0.1.2",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "title": "BuildInfo",
+  "type": "object"
+}
+```
+
 ### DiagnosticCatalog
 
 ```json

@@ -791,6 +791,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#chrome" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        在线管理 Chrome 内核
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#_6" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1287,6 +1298,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#chrome" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        在线管理 Chrome 内核
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#_6" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1378,6 +1400,8 @@
 <h1 id="_1">资源监控与排查<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h1>
 <p><img alt="资源指标、模型队列与机器调用记录" src="../../assets/screenshots/admin-monitoring.jpg" /></p>
 <h2 id="_2">先判断卡在哪一层<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<p>升级后可用管理员登录态请求 <code>GET /admin/v1/version</code>，核对当前实例的版本、提交、分支和 UTC 构建时间。
+通过代理访问时加上管理前缀。多副本部署需要分别核对每个实例。未注入构建信息时提交和分支显示 <code>unknown</code>。</p>
 <table>
 <thead>
 <tr>
@@ -1421,6 +1445,16 @@
 <p>部署方配置文件床后，点「从文件床拉取」。可以浏览目录、点选文件预览，也可手动填写相对于约定前缀的 OBS 对象路径。文本显示前 64 KiB，HTML 和 SVG 显示源码。常见图片可以直接查看，二进制显示文件信息。点击「拉取到当前目录」才会把文件下载到服务器。</p>
 <p>7-Zip 的摘要被文件床发布者批准后，选中服务器目录里的二进制即可点击「启用此 7-Zip 版本」。下一次压缩或解压使用已启用的版本。</p>
 <p>管理页面显示的目录是当前实例的运维目录。副本使用独立磁盘时，文件和已启用的二进制应逐实例验收。切换到另一实例后，页面会要求刷新目录再继续操作。</p>
+<h2 id="chrome">在线管理 Chrome 内核<a class="headerlink" href="#chrome" title="Permanent link">&para;</a></h2>
+<p>管理员打开「服务器文件 → 无头浏览器」，即可在运行中切换内核。服务启动时无需存在 Chrome。</p>
+<ol>
+<li>如果各实例没有共享磁盘，选择「文件床按需加载」。点「浏览文件床」选择完整内核包，也可直接填写相对路径。包内只有一个 Chrome 入口时，路径栏留空。若使用已安装的 Chrome，选「容器内已有路径」，填允许目录中的可执行文件绝对路径。清空自定义路径可选「Playwright 默认内核」。</li>
+<li>发布者应在运维文件床的批准清单中登记内核包。默认清单名为 <code>browser-approved.json</code>，内容为 <code>{"releases/chromium.zip":"替换为该包的64位SHA-256"}</code>。手动下载到运维目录的文件不会自动获得执行权限。</li>
+<li>点「测试启动」。页面自动轮询，成功后显示实例和 Chromium 版本。测试只渲染本地页，不消耗模型额度。若缺少依赖，检查镜像是否安装了 Playwright、cryptography、Chromium 系统库和用于解压的原生 7-Zip。</li>
+<li>勾选「启用浏览器工具」，点「保存」。确认工具权限允许 <code>playwright_browser</code>。无需重启或新建会话，已有会话从下一轮生效。正在运行的任务继续使用原内核。</li>
+</ol>
+<p>文件床模式下各实例首次使用时按同一份批准摘要下载和缓存。一个实例测试成功不能证明其他实例的依赖齐全。
+升级时用新对象名发布，再选择、测试并保存。出现问题时切回原对象，或直接取消勾选后保存。仅修改文件床清单不会停用已保存的版本。</p>
 <h2 id="_6">停止与故障复盘<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
 <p>需要停止长任务时使用取消操作，再观察状态是否成为 <code>cancelled</code>。取消是协作式的，不能把“已请求取消”等同于每个子进程已经退出。</p>
 <p>Agent 因关键材料不可得而提交情况说明时，Task 可以是 <code>completed</code>，但文本会说明没有完成业务检查。复盘必须同时看结果文字、产物和工具返回，不能仅把 completed 当作检查通过。</p>

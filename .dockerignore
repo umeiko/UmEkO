@@ -1,0 +1,19 @@
+# Send only the application, locked dependencies, and container scripts to the builder.
+**
+!pyproject.toml
+!uv.lock
+!umeko/
+!umeko/**
+!scripts/
+!scripts/start-backend.sh
+!scripts/docker/
+!scripts/docker/*.sh
+**/__pycache__/
+**/*.py[cod]
+**/*.db
+**/*.sqlite*
+**/.env*
+**/*.local
+**/*.pem
+**/*.key
+**/_build_info.json

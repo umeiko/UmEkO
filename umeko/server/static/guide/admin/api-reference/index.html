@@ -858,6 +858,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/version
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#get-adminv1resources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -972,6 +983,50 @@
     <span class="md-ellipsis">
       
         POST /admin/v1/server-files/sevenzip
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#get-adminv1browser" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/browser
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#put-adminv1browser" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PUT /admin/v1/browser
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#post-adminv1browserprobe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /admin/v1/browser/probe
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#get-adminv1browserprobeprobe_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/browser/probe/{probe_id}
       
     </span>
   </a>
@@ -2150,6 +2205,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-adminv1version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/version
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#get-adminv1resources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2264,6 +2330,50 @@
     <span class="md-ellipsis">
       
         POST /admin/v1/server-files/sevenzip
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#get-adminv1browser" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/browser
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#put-adminv1browser" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PUT /admin/v1/browser
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#post-adminv1browserprobe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /admin/v1/browser/probe
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#get-adminv1browserprobeprobe_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /admin/v1/browser/probe/{probe_id}
       
     </span>
   </a>
@@ -3083,7 +3193,7 @@
 <blockquote>
 <p>自动生成：请修改源码或生成器，不直接编辑本文件。</p>
 </blockquote>
-<p>共 <strong>87</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
+<p>共 <strong>92</strong> 个 HTTP 操作。<a href="../openapi-admin.json">下载 OpenAPI</a> · <a href="../schemas/">数据结构</a></p>
 <p>路径为应用内部路由；带前缀部署时在公共 URL 前加 <code>UMEKO_ADMIN_BASE_PATH</code>。认证与操作行为来自运行时管理契约。</p>
 <p>泛型 <code>object</code> / 任意 JSON 表示源码尚未声明完整字段模型，请结合各专题指南。表中响应码来自 OpenAPI，不包含中间件产生的全部错误。</p>
 <h2 id="_2">接口索引<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
@@ -3115,6 +3225,11 @@
 <td>GET</td>
 <td><code>/admin/v1/me</code></td>
 <td>当前管理员</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/admin/v1/version</code></td>
+<td>查看实例构建版本</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -3170,6 +3285,26 @@
 <td>POST</td>
 <td><code>/admin/v1/server-files/sevenzip</code></td>
 <td>启用已批准的 7-Zip</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/admin/v1/browser</code></td>
+<td>读取无头浏览器配置</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/admin/v1/browser</code></td>
+<td>保存无头浏览器配置</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/admin/v1/browser/probe</code></td>
+<td>测试无头浏览器</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/admin/v1/browser/probe/{probe_id}</code></td>
+<td>查询浏览器测试结果</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -3615,6 +3750,28 @@
 </tr>
 </tbody>
 </table>
+<h2 id="get-adminv1version">GET /admin/v1/version<a class="headerlink" href="#get-adminv1version" title="Permanent link">&para;</a></h2>
+<p>查看实例构建版本</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>读取当前实例镜像内的应用版本、Git 提交、分支和 UTC 构建时间。未注入构建信息时提交和分支为 unknown，构建时间为 null。</p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: BuildInfo</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
 <h2 id="get-adminv1resources">GET /admin/v1/resources<a class="headerlink" href="#get-adminv1resources" title="Permanent link">&para;</a></h2>
 <p>资源监控</p>
 <p>认证：<code>umeko_admin</code> Cookie。</p>
@@ -3994,6 +4151,128 @@
 <tr>
 <td>200</td>
 <td>application/json: object</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="get-adminv1browser">GET /admin/v1/browser<a class="headerlink" href="#get-adminv1browser" title="Permanent link">&para;</a></h2>
+<p>读取无头浏览器配置</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>返回开关、Chrome 路径、文件床来源和已固定的 SHA-256，以及当前实例的依赖、沙箱和允许目录。读取配置不会下载或启动浏览器。</p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: BrowserSettings</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="put-adminv1browser">PUT /admin/v1/browser<a class="headerlink" href="#put-adminv1browser" title="Permanent link">&para;</a></h2>
+<p>保存无头浏览器配置</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>完整替换配置。obs_key 为空时 executable_path 是允许目录中的绝对路径，留空使用 Playwright 默认内核。填写 obs_key 时可选填解压后的相对路径。启用文件床内核会固定发布者批准的 SHA-256。可传测试结果的 expected_sha256 防止版本变化，摘要不符时返回 409。保存不启动内核，新任务和已有会话的下一轮生效，仍受工具权限控制。</p>
+<p>请求体：必填。</p>
+<p><code>application/json</code> → <code>BrowserUpdate</code></p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: BrowserSettings</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="post-adminv1browserprobe">POST /admin/v1/browser/probe<a class="headerlink" href="#post-adminv1browserprobe" title="Permanent link">&para;</a></h2>
+<p>测试无头浏览器</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>返回 202 和 id。在当前实例启动隔离浏览器并渲染本地测试页，按 id 轮询结果。文件床版本按需下载、校验和缓存。测试不更新生效配置，不调用模型。</p>
+<p>请求体：必填。</p>
+<p><code>application/json</code> → <code>BrowserConfig</code></p>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>202</td>
+<td>application/json: BrowserProbe</td>
+</tr>
+<tr>
+<td>422</td>
+<td>application/json: HTTPValidationError</td>
+</tr>
+<tr>
+<td>401</td>
+<td>未登录、会话失效或不是管理员。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="get-adminv1browserprobeprobe_id">GET /admin/v1/browser/probe/{probe_id}<a class="headerlink" href="#get-adminv1browserprobeprobe_id" title="Permanent link">&para;</a></h2>
+<p>查询浏览器测试结果</p>
+<p>认证：<code>umeko_admin</code> Cookie。</p>
+<p>任一副本可查。running 继续轮询，succeeded 返回版本、路径和实例，failed 查看 error。提交后 10 分钟过期，过期或不存在返回 404。</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>位置</th>
+<th>必填</th>
+<th>类型与约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>probe_id</code></td>
+<td>path</td>
+<td>是</td>
+<td><code>{"title": "Probe Id", "type": "string"}</code></td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>响应码</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>application/json: BrowserProbe</td>
 </tr>
 <tr>
 <td>422</td>

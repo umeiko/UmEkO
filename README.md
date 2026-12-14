@@ -95,6 +95,10 @@ uv run python -m umeko.local  --port 8765 # local mode (no auth)
 
 ## Startup and deployment
 
+For [Docker Compose](docs/docker.md), copy `docker.env.example` to `docker.env.local`,
+set both bootstrap administrator fields and run `docker compose up -d --build`.
+The workbench and admin console bind to localhost on ports 8080 and 9000.
+
 See the [startup and production deployment guide](docs/deployment.md) (Chinese)
 for first-run setup, Windows exe usage, config migration, NGINX / ALB prefixes,
 model CAs, streaming checks, persistent storage, upgrades and troubleshooting.

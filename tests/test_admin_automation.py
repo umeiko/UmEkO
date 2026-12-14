@@ -19,6 +19,7 @@ import uvicorn
 from umeko.config import ModelConfig, Settings
 from umeko.server.admin import create_admin_app
 from umeko.server.admin_automation import SKILL_ROOT, SKILL_FILES
+from umeko.server import build_info
 from umeko.archives import archive_members, extract_archive
 from umeko.server.app import create_app
 
@@ -39,6 +40,27 @@ def admin_pair(tmp_path, request, test_database_url):
     admin = create_admin_app(settings, service, store)
     yield user, admin, service, account, ordinary, prefix
     service.run_manager.shutdown()
+
+
+def test_image_version_is_admin_only_and_uses_packaged_metadata(admin_pair, tmp_path, monkeypatch):
+    user, app, _, account, _, prefix = admin_pair
+    metadata = tmp_path / "version.json"
+    monkeypatch.setattr(build_info, "METADATA", metadata)
+    url = prefix + "/admin/v1/version"
+    with TestClient(user) as public, TestClient(app) as client:
+        assert public.get("/teams/workbench/admin/v1/version").status_code == 404
+        assert client.get(url).status_code == 401
+        login = {"username": account["username"], "password": "synthetic-password"}
+        client.post(prefix + "/admin/login", json=login).raise_for_status()
+        assert client.get(url).json()["build_time"] is None
+        metadata.write_text(json.dumps({"commit": "a" * 40, "branch": "test-build",
+                                        "build_time": "2026-01-01T00:00:00Z", "extra": "private"}))
+        result = client.get(url).raise_for_status()
+        assert result.headers["cache-control"] == "no-store"
+        assert result.json()["commit"] == "a" * 40 and result.json()["branch"] == "test-build"
+        assert "extra" not in result.json()
+        client.post(prefix + "/admin/logout").raise_for_status()
+        assert client.get(url).status_code == 401
 
 
 def test_download_is_public_but_management_schema_and_operations_require_admin(admin_pair, tmp_path):

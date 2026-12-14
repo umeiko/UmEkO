@@ -93,6 +93,7 @@ class UmekoAgent:
         file_operator: Callable | None = None,
         allowed_tools: frozenset[str] | None = None,
         tool_authorizer: Callable[[str], bool] | None = None,
+        browser_executable: Callable[[], str | None] | None = None,
     ):
         if allowed_tools is not None:
             allowed_tools = frozenset(canonical_tool_name(name) for name in allowed_tools)
@@ -174,7 +175,9 @@ class UmekoAgent:
         browser_root = readable_root or output_root
         browser_allowed = allowed_tools is None or BROWSER_TOOL in allowed_tools
         if settings.browser_enabled and browser_root is not None and browser_allowed:
-            self._browser = BrowserSession(browser_root, settings.download, sandbox=settings.browser_sandbox)
+            self._browser = BrowserSession(
+                browser_root, settings.download, sandbox=settings.browser_sandbox, executable=browser_executable,
+            )
             skills.append(self._browser.tool())
         skills.extend(extra_skills)  # 领域工具注入点
         self._skills = {s.name: s for s in skills if allowed_tools is None or s.name in allowed_tools}

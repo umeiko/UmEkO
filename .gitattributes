@@ -1,4 +1,8 @@
 frontend/** text eol=lf
+Dockerfile text eol=lf
+.cloudbuild/*.sh text eol=lf
+scripts/start-backend.sh text eol=lf
+scripts/docker/*.sh text eol=lf
 umeko/server/static/ui/** text eol=lf
 # Generated JavaScript contains significant whitespace in third-party grammar strings.
 umeko/server/static/ui/assets/*.js -whitespace

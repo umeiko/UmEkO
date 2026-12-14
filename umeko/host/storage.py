@@ -86,6 +86,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS app_config (
               key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS browser_probes (
+              id TEXT PRIMARY KEY, expires_at TEXT NOT NULL, result TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS providers (
               id TEXT PRIMARY KEY, name TEXT NOT NULL {db.case_insensitive_unique},
               base_url TEXT NOT NULL, api_key TEXT NOT NULL, proxy TEXT,

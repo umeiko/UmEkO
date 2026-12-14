@@ -1,6 +1,215 @@
 {
   "components": {
     "schemas": {
+      "BrowserConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "executable_path": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Executable Path",
+            "type": "string"
+          },
+          "obs_key": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Obs Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "BrowserConfig",
+        "type": "object"
+      },
+      "BrowserProbe": {
+        "properties": {
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "executable_path": {
+            "default": "",
+            "title": "Executable Path",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "sha256": {
+            "default": "",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "status": {
+            "default": "running",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "instance"
+        ],
+        "title": "BrowserProbe",
+        "type": "object"
+      },
+      "BrowserSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_directories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Directories",
+            "type": "array"
+          },
+          "approval_key": {
+            "title": "Approval Key",
+            "type": "string"
+          },
+          "dependencies_installed": {
+            "title": "Dependencies Installed",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "executable_path": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Executable Path",
+            "type": "string"
+          },
+          "filebed_configured": {
+            "title": "Filebed Configured",
+            "type": "boolean"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "obs_key": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Obs Key",
+            "type": "string"
+          },
+          "sandbox": {
+            "title": "Sandbox",
+            "type": "boolean"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "sha256",
+          "instance",
+          "sandbox",
+          "dependencies_installed",
+          "allowed_directories",
+          "filebed_configured",
+          "approval_key"
+        ],
+        "title": "BrowserSettings",
+        "type": "object"
+      },
+      "BrowserUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "executable_path": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Executable Path",
+            "type": "string"
+          },
+          "expected_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Sha256"
+          },
+          "obs_key": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Obs Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "BrowserUpdate",
+        "type": "object"
+      },
+      "BuildInfo": {
+        "properties": {
+          "branch": {
+            "default": "unknown",
+            "title": "Branch",
+            "type": "string"
+          },
+          "build_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Time"
+          },
+          "commit": {
+            "default": "unknown",
+            "title": "Commit",
+            "type": "string"
+          },
+          "version": {
+            "default": "0.1.2",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "title": "BuildInfo",
+        "type": "object"
+      },
       "DiagnosticCatalog": {
         "properties": {
           "backend": {
@@ -2120,6 +2329,193 @@
         "summary": "查看 MCP 接口披露",
         "tags": [
           "agents"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": false
+      }
+    },
+    "/admin/v1/browser": {
+      "get": {
+        "description": "返回开关、Chrome 路径、文件床来源和已固定的 SHA-256，以及当前实例的依赖、沙箱和允许目录。读取配置不会下载或启动浏览器。",
+        "operationId": "browser_settings_admin_v1_browser_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "读取无头浏览器配置",
+        "tags": [
+          "server files"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": false
+      },
+      "put": {
+        "description": "完整替换配置。obs_key 为空时 executable_path 是允许目录中的绝对路径，留空使用 Playwright 默认内核。填写 obs_key 时可选填解压后的相对路径。启用文件床内核会固定发布者批准的 SHA-256。可传测试结果的 expected_sha256 防止版本变化，摘要不符时返回 409。保存不启动内核，新任务和已有会话的下一轮生效，仍受工具权限控制。",
+        "operationId": "configure_browser_admin_v1_browser_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "保存无头浏览器配置",
+        "tags": [
+          "server files"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": true
+      }
+    },
+    "/admin/v1/browser/probe": {
+      "post": {
+        "description": "返回 202 和 id。在当前实例启动隔离浏览器并渲染本地测试页，按 id 轮询结果。文件床版本按需下载、校验和缓存。测试不更新生效配置，不调用模型。",
+        "operationId": "probe_browser_admin_v1_browser_probe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserProbe"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "测试无头浏览器",
+        "tags": [
+          "server files"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": true
+      }
+    },
+    "/admin/v1/browser/probe/{probe_id}": {
+      "get": {
+        "description": "任一副本可查。running 继续轮询，succeeded 返回版本、路径和实例，failed 查看 error。提交后 10 分钟过期，过期或不存在返回 404。",
+        "operationId": "browser_probe_status_admin_v1_browser_probe__probe_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "probe_id",
+            "required": true,
+            "schema": {
+              "title": "Probe Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserProbe"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "查询浏览器测试结果",
+        "tags": [
+          "server files"
         ],
         "x-umeko-automatic-retry": false,
         "x-umeko-mutating": false
@@ -6091,6 +6487,38 @@
         "summary": "设置用户工具权限",
         "x-umeko-automatic-retry": false,
         "x-umeko-mutating": true
+      }
+    },
+    "/admin/v1/version": {
+      "get": {
+        "description": "读取当前实例镜像内的应用版本、Git 提交、分支和 UTC 构建时间。未注入构建信息时提交和分支为 unknown，构建时间为 null。",
+        "operationId": "deployed_version_admin_v1_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "查看实例构建版本",
+        "tags": [
+          "monitoring"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": false
       }
     },
     "/health": {

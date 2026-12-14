@@ -10,8 +10,9 @@ const props = defineProps({
   modelValue: Boolean,
   instance: String,
   destination: String,
+  pickOnly: Boolean,
 });
-const emit = defineEmits(['update:modelValue', 'imported']);
+const emit = defineEmits(['update:modelValue', 'imported', 'picked']);
 const { tr, date } = useAdminI18n();
 const endpoint = '/admin/v1/server-files';
 const folder = ref('');
@@ -37,7 +38,7 @@ const reason = {
 };
 
 function query(params) {
-  return new URLSearchParams({ ...params, instance: props.instance });
+  return new URLSearchParams(props.instance ? { ...params, instance: props.instance } : params);
 }
 
 async function loadFolder(path, more = null) {
@@ -85,6 +86,11 @@ async function openFile(value = key.value) {
 async function importSelected() {
   const selected = key.value;
   if (!selected.trim() || importing.value) return;
+  if (props.pickOnly) {
+    emit('picked', selected);
+    emit('update:modelValue', false);
+    return;
+  }
   const name = filename.value.trim() || selected.split('/').at(-1);
   const path = [props.destination, name].filter(Boolean).join('/');
   importing.value = true;
@@ -116,6 +122,7 @@ watch(
       previewRequest++;
     }
   },
+  { immediate: true },
 );
 </script>
 
@@ -124,6 +131,7 @@ watch(
     wide
     :model-value="modelValue"
     :title="tr('文件床浏览与预览')"
+    :aria-label="tr('文件床浏览与预览')"
     :busy="importing"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -168,9 +176,14 @@ watch(
 
       <section class="stack obs-preview" :aria-label="tr('文件床内容预览')">
         <form class="stack" @submit.prevent="openFile()">
-          <label for="obs-key">{{ tr('OBS 对象相对路径') }}</label>
+          <label :for="pickOnly ? 'obs-pick-key' : 'obs-key'">{{ tr('OBS 对象相对路径') }}</label>
           <div class="row obs-key-row">
-            <input id="obs-key" v-model="key" required :disabled="importing" />
+            <input
+              :id="pickOnly ? 'obs-pick-key' : 'obs-key'"
+              v-model="key"
+              required
+              :disabled="importing"
+            />
             <button :disabled="!key.trim() || importing">{{ tr('预览') }}</button>
           </div>
         </form>
@@ -192,8 +205,10 @@ watch(
           />
           <p v-else class="muted">{{ tr(reason[currentPreview.reason]) }}</p>
         </template>
-        <label for="obs-filename">{{ tr('本地文件名（留空沿用原名）') }}</label>
-        <input id="obs-filename" v-model="filename" :disabled="importing" />
+        <template v-if="!pickOnly">
+          <label for="obs-filename">{{ tr('本地文件名（留空沿用原名）') }}</label>
+          <input id="obs-filename" v-model="filename" :disabled="importing" />
+        </template>
         <p v-if="importError" class="feedback bad" role="alert">{{ importError }}</p>
       </section>
     </div>
@@ -202,7 +217,7 @@ watch(
         {{ tr('取消') }}
       </button>
       <button class="primary" :disabled="!key.trim() || importing" @click="importSelected">
-        {{ importing ? tr('正在拉取…') : tr('拉取到当前目录') }}
+        {{ pickOnly ? tr('选择此内核') : importing ? tr('正在拉取…') : tr('拉取到当前目录') }}
       </button>
     </template>
   </UiModal>

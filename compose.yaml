@@ -1,0 +1,27 @@
+services:
+  umeko:
+    image: ${UMEKO_IMAGE:-umeko:local}
+    build:
+      context: .
+      args:
+        # 内网可通过构建环境替换基础镜像、系统依赖和匿名源。私有凭据使用构建脚本的 secret 参数。
+        BASE_IMAGE: ${BASE_IMAGE:-python:3.12-slim-bookworm}
+        SYSTEM_DEPS: ${SYSTEM_DEPS:-auto}
+        RPM_EXTRA_PACKAGES: ${RPM_EXTRA_PACKAGES:-}
+        LOCK_MODE: ${LOCK_MODE:-frozen}
+        PYPI_INDEX_URL: ${PYPI_INDEX_URL:-}
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+        BUILD_BRANCH: ${BUILD_BRANCH:-unknown}
+    env_file:
+      - ${UMEKO_ENV_FILE:-docker.env.local}
+    init: true
+    shm_size: 512m
+    ports:
+      - "127.0.0.1:${UMEKO_WEB_PORT:-8080}:8080"
+      - "127.0.0.1:${UMEKO_ADMIN_PORT:-9000}:9000"
+    volumes:
+      - umeko-data:/var/lib/umeko
+    restart: unless-stopped
+
+volumes:
+  umeko-data:
