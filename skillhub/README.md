@@ -1,32 +1,41 @@
 # UmEkO Skills 发行快照
 
-这里是从当前技能库完整提取的三个独立 Agent Skill：
+这里维护四个独立的 Agent Skill 快照。
 
 | ZIP | 技能 | 随包资源 |
 | --- | --- | --- |
 | `doc-image-qc.zip` | 单图／多图、Markdown 文档和压缩包图文质检 | 完整检查规范、HTML/JSON/ZIP 离线报告脚本 |
+| `doc-image-qc-lite.zip` | 轻量图文质检，同样核对 18 项，直接回复结论 | 只读图片规格脚本、智能体定义 |
 | `drawio-flowchart.zip` | 简明流程图与分层架构图 | 完整原始默认 style、两类绘图规范、XML 校验与布局内核、委派及生成脚本 |
 | `image-reasoning.zip` | 单图或最多 5 张图片的开放式问答 | 几何解题、跨图比较、因果推理及场景线索分析指引 |
 
-发行地址：[umeko-skills](https://github.com/umeiko/UmEkO/releases/tag/umeko-skills)。
+图像质检下载 [完整版与 Lite v1.0.2](https://github.com/umeiko/UmEkO/releases/tag/image-qc-lite-v1.0.2)，其他技能见 [umeko-skills](https://github.com/umeiko/UmEkO/releases/tag/umeko-skills)。
 每个 ZIP 的根目录直接包含 `SKILL.md`，可逐个上传到 SkillHub，或解压到宿主的同名技能目录。
 它们补充了 SkillHub 发布标识／展示名／版本，同时保留 Agent Skills 的名称与描述。
-发布标识为 `umeiko-doc-image-qc`、`umeiko-drawio-flowchart`、`umeiko-image-reasoning`，
-首次快照版本均为 `1.0.0`。没有向 SkillHub 提交上架申请，标识占用和审核由提交时检查。
+发布标识采用 `umeiko-<技能名>`，没有向 SkillHub 提交上架申请，标识占用和审核由提交时检查。
 绘图包已更新为 `1.0.2`：补齐 Linux 原生安装、配置 `_help`、无桌面导出包装脚本、
 Docker 构建文件及无模型验收脚本，并明确返回缺少渲染器、导出失败和超时诊断。
 建议下载带版本号的 `drawio-flowchart-1.0.2.zip`。Linux 详细说明位于
 [linux-deployment.md](drawio-flowchart/drawio-flowchart/linux-deployment.md)。
 
-技能正文、附属规范和 Python 内核均来自当前运行时技能库，管理员已编辑的内容也在快照内。
-提取时 `doc-image-qc` 的库文件比后台下发正文更新：本发行包采用支持单图／多图及 ZIP
-报告的较新库版；后台下发的旧版正文仍保持原状。本次打包不更新运行服务的下发内容。
-本次只补充宿主工具对应说明与独立脚本入口，并清空公开包的本机 `drawio_path`。
-所有其他视觉配置和完整 `style.md` 保留；不包含 draw.io 程序或字体文件。
+## 图像质检 v1.0.2
+
+两版都要求逐步双向对照图和正文，并核对可选、必选和条件必选。配色只提供线索。
+没有足够依据确认某个浅色节点是否可跳过时记 WARN，明确矛盾或缺失必做步骤记 FAIL。
+完整版把未解决的警告写入单图结论和离线报告。[Lite 安装与判例](doc-image-qc-lite/README.md)。
+
+完整版内置于 UmEkO。升级时只更新能识别的原版文件和提示词，管理员修改的版本保留。
+新版本的 `scripts/render_report.py` 内容有变化，在「技能库 → 安全门禁」核对并批准后再用新任务验证。
+如果维护自定义版本，请对照 `SKILL.md`、`references/checks.md` 和脚本按需合并。旧会话沿用已有副本。
+Lite 的 `image_spec.py` 与上版发布文件相同。已装 Lite 可只替换技能正文。
+
+## 运行环境
+
+公开包清空了本机 `drawio_path`，不包含 draw.io 程序或字体文件。
 图表视觉复检仍是用户要求时一到两轮。文档与 XML 优先交给宿主已有子 Agent，
 宿主不支持委派时可分段处理，但无法获得子上下文隔离效果。
 
-Python 脚本要求 Python 3.10+，只使用标准库；PNG/SVG/PDF 导出另需 draw.io 桌面程序，
+Python 脚本要求 Python 3.10+，图片规格测量需要 Pillow。PNG/SVG/PDF 导出另需 draw.io 桌面程序，
 字体需在运行环境安装。图片质检和图像推理需要宿主可用的视觉能力。
 详细的工具映射和运行命令位于每个包的 `references/host-compatibility.md`。
 
@@ -38,7 +47,7 @@ Python 脚本要求 Python 3.10+，只使用标准库；PNG/SVG/PDF 导出另需
 python scripts/package_skillhub_skills.py
 ```
 
-输出为 `dist/skills/skillhub/` 下的三个 ZIP、`manifest.json` 与 `SHA256SUMS.txt`。
+输出为 `dist/skills/skillhub/` 下的四个 ZIP、`manifest.json` 与 `SHA256SUMS.txt`。
 ZIP 内的 `package-manifest.json` 记录源文件和发行文件的 SHA-256；打包前校验文件清单、
 入口字段、UTF-8 纯文本、Python 语法，打包后检查 ZIP 完整性、文件数与大小。
 

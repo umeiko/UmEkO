@@ -110,6 +110,36 @@ def run_report(renderer, root, report, doc_dir):
     return generate, result
 
 
+@pytest.mark.parametrize("original,finding,expected", [
+    ("PASS", "WARN", "WARN"), ("WARN", "FAIL", "FAIL"), ("FAIL", "WARN", "FAIL"),
+    ("PASS", "PASS", "PASS"), ("ERROR", "WARN", "ERROR"), ("SKIP", "WARN", "SKIP"),
+])
+def test_s2_status_reaches_summary_json_and_offline_report(renderer, tmp_path, original, finding, expected):
+    root = tmp_path / "session"
+    (root / "attachments").mkdir(parents=True)
+    with Image.new("RGB", (40, 40), "blue") as image:
+        image.save(root / "attachments/flow.png")
+    note = "浅蓝色备注节点与正文第 3 步的必选性不清，请补充图例" if finding == "WARN" else "步骤对应核对"
+    report = {"document": "flow", "items": [{
+        "image": "attachments/flow.png", "status": original,
+        "checks": [{"id": "S2", "status": finding, "note": note}],
+    }]}
+    generate, result = run_report(renderer, root, report, "")
+    with zipfile.ZipFile(generate / "qc-report-flow.zip") as archive:
+        exported = json.loads(archive.read("qc-report.json"))
+        html = archive.read("qc-report.html").decode()
+    assert exported["items"][0]["status"] == expected
+    assert exported["items"][0]["checks"][0] == report["items"][0]["checks"][0]
+    assert exported == json.loads((generate / "qc-report-flow.json").read_bytes())
+    assert "流程正确性和操作步骤一致性" in html and note in html
+    assert f'<span class="cell {finding}">{finding}</span>' in html
+    if expected in ("PASS", "WARN", "FAIL"):
+        assert f"{expected} 1" in result["result"]
+    if expected == "WARN":
+        assert html.count(note) >= 2
+        assert "需复核的疑点" in html
+
+
 @pytest.mark.parametrize("doc_dir", ["", "workspace/docs"])
 def test_zip_and_html_include_pasted_attachments_with_document_images(renderer, tmp_path, doc_dir):
     root = tmp_path / "session"

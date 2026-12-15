@@ -12,3 +12,4 @@ umeko/server/static/guide/** text=auto eol=lf
 # Generated templates and vendor assets can contain significant whitespace.
 umeko/server/static/guide/** -whitespace
 umeko/server/admin_skill/** text eol=lf
+umeko/builtin_skills/doc-image-qc/scripts/render_report.py text eol=lf

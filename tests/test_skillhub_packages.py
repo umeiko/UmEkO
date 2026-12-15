@@ -83,6 +83,23 @@ def test_complete_portable_reproducible_packages(packages, tmp_path):
     assert all(packager.digest(path.read_bytes()) in checksums for path in archives)
 
 
+def test_checked_in_qc_releases_match_builtins_and_agent_definition(tmp_path):
+    archives = {p.stem: p for p in packager.package_skills(REPO / "skillhub", tmp_path)}
+    with zipfile.ZipFile(archives["doc-image-qc"]) as full, zipfile.ZipFile(archives["doc-image-qc-lite"]) as lite:
+        profile = json.loads(lite.read("agent-definition.json"))
+        assert profile["skill_names"] == ["doc-image-qc-lite.md"]
+        for archive in (full, lite):
+            fields = packager.validate_entry(archive.read("SKILL.md").decode())
+            manifest = json.loads(archive.read("package-manifest.json"))
+            assert fields["version"] == manifest["version"] == profile["version"]
+        source = BUILTINS / "doc-image-qc"
+        original = (source / "SKILL.md").read_text(encoding="utf-8")
+        assert packager.entry_parts(original)[1].strip() in full.read("SKILL.md").decode()
+        checks = (source / "references/checks.md").read_text(encoding="utf-8")
+        assert full.read("references/checks.md").decode() == checks
+        assert full.read("scripts/render_report.py") == (source / "scripts/render_report.py").read_bytes()
+
+
 def test_packaged_runner_prepares_and_generates_both_diagram_types(packages, tmp_path):
     _, _, _, archives = packages
     pack = tmp_path / "unpacked"

@@ -1,0 +1,17 @@
+{
+  "name": "doc-image-qc-lite",
+  "version": "1.0.2",
+  "source_files_sha256": {
+    "doc-image-qc-lite/README.md": "d4f76fcea7c0b5e1ce9cd196994d345256c39fe1384d1783c5ed03cc6be8fccf",
+    "doc-image-qc-lite/SKILL.md": "c9d7a3e05575dfab605f2880d1686ae7329b9575549de90c984493802d55f2a2",
+    "doc-image-qc-lite/agent-definition.json": "8e67994a07f2a12e9fa2194795709ebb96a394e6099d1cf2701b2c22805d360f",
+    "doc-image-qc-lite/scripts/image_spec.py": "4cf11654364632e22413490964f5eec213d57794fea03dee67a20996ec79100b"
+  },
+  "adaptations": [],
+  "files_sha256": {
+    "README.md": "d4f76fcea7c0b5e1ce9cd196994d345256c39fe1384d1783c5ed03cc6be8fccf",
+    "SKILL.md": "c9d7a3e05575dfab605f2880d1686ae7329b9575549de90c984493802d55f2a2",
+    "agent-definition.json": "8e67994a07f2a12e9fa2194795709ebb96a394e6099d1cf2701b2c22805d360f",
+    "scripts/image_spec.py": "4cf11654364632e22413490964f5eec213d57794fea03dee67a20996ec79100b"
+  }
+}

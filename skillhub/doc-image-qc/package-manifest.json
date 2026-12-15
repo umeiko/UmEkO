@@ -1,19 +1,19 @@
 {
   "name": "doc-image-qc",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "source_files_sha256": {
-    "doc-image-qc.md": "a5ae14eee2dd9c6af4f5ad1f88044b750f8b8f16466ac8f7ffa79c91a4ed8d12",
-    "doc-image-qc/checks.md": "a59341163956d3148a303afabd965b4787a441155c578105c2ffcd4ba8da953c",
-    "doc-image-qc/render_report.py": "e3b61d1203ae91d4e3c7bbef9191f69cc844b0d48351744d3b25d1fb62e0ebfb"
+    "doc-image-qc/SKILL.md": "f3c71c4826c6371f580e4869d9dca998dbe3dc8846af3023c7bc864f1492e00d",
+    "doc-image-qc/references/checks.md": "89daf4c2eab6f116cd4a7f861210cbb71b5576c31a87139470b36b090641b777",
+    "doc-image-qc/scripts/render_report.py": "0503f5741b1eae49c74d86d3774c78cc7fb48c5047ca8c0ba10d0dee7c2af760"
   },
   "adaptations": [
     "Added portable host instructions and SkillHub metadata to SKILL.md"
   ],
   "files_sha256": {
-    "SKILL.md": "2381a1fb14af9d271009d56cf9c6bb7a3f14fa64ad78fc41287dfaa929f10774",
-    "doc-image-qc/checks.md": "a59341163956d3148a303afabd965b4787a441155c578105c2ffcd4ba8da953c",
-    "doc-image-qc/render_report.py": "e3b61d1203ae91d4e3c7bbef9191f69cc844b0d48351744d3b25d1fb62e0ebfb",
-    "references/host-compatibility.md": "870c33eed414b225fd2395a879376cd27ce4f142f41b9eec3dc27ac72ad4f6e3",
-    "scripts/run.py": "9fbfa29dfe295f8b83ca900dd6e0d665ce85d8c947d78597f1ef6f0d94c75cee"
+    "SKILL.md": "78562c88f0a9e34a8ac4dfc361fb5b4480696b77915516a61fbad89e5dba8b08",
+    "references/checks.md": "89daf4c2eab6f116cd4a7f861210cbb71b5576c31a87139470b36b090641b777",
+    "references/host-compatibility.md": "61c5f368df72d7f3529761eb0b2932991bcfa8a66363723ac7676981058e011e",
+    "scripts/render_report.py": "0503f5741b1eae49c74d86d3774c78cc7fb48c5047ca8c0ba10d0dee7c2af760",
+    "scripts/run.py": "a27811bc8247dd20db96240f7e85042751ec4f161a86068506377dabe8383ab6"
   }
 }

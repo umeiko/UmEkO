@@ -412,7 +412,9 @@ def _actions_html(items):
             continue
         sev = _SEV_ORDER[status]
         label = {"high": "高", "mid": "中"}[sev]
-        text = item.get("detail") or item.get("consistency") or item.get("quality") or ""
+        notes = [str(check["note"]) for check in item.get("checks") or []
+                 if check.get("status") == status and check.get("note")]
+        text = item.get("detail") or " ".join(notes) or item.get("consistency") or item.get("quality") or ""
         rows.append(
             '<li><span class="sev {sev}">{label}</span>'
             '<span><b>{image}</b>：{text}</span></li>'.format(
@@ -469,7 +471,7 @@ def _matrix_html(items, definitions):
         '<p class="matrix-note">每行是一张图片，每列是一项检查。编号用于对应检查清单，'
         '字母区分类别，数字是类别内的序号，不是评分。</p>'
         '<div class="matrix-scroll"><table class="matrix">{head}<tbody>{rows}</tbody></table></div>'
-        '<p class="matrix-note">PASS：通过；WARN：已确认的轻微问题；FAIL：未通过；'
+        '<p class="matrix-note">PASS 通过。WARN 表示轻微问题或需复核的疑点，例如流程步骤的必选性不清。FAIL 未通过。'
         'NA：未检查（如缺少必要参照）；—：本图未列入该项检查。'
         'NA 和 — 均不表示通过，具体原因见逐图检查依据。</p>'
         '<details class="check-legend" open><summary>检查项说明 · {n} 项</summary>'
@@ -546,8 +548,20 @@ def _clean_meta(data):
     return checked_at, vision
 
 
+def _review_status(item):
+    """Retain execution states and never downgrade a more severe finding."""
+    status = item.get("status", "ERROR")
+    if status in ("PASS", "WARN"):
+        findings = [check.get("status") for check in item.get("checks") or []]
+        if "FAIL" in findings:
+            status = "FAIL"
+        elif "WARN" in findings:
+            status = "WARN"
+    return status
+
+
 def render_report_html(data):
-    items = data.get("items", [])
+    items = [{**item, "status": _review_status(item)} for item in data.get("items", [])]
     missing = data.get("packaging", {}).get("missing_images", [])
     missing_images = {entry["image"]: entry["reason"] for entry in missing}
     definitions = _check_definitions(items)
@@ -662,6 +676,8 @@ def _prepare_images(data, doc_dir, session_root):
         previous = item.get("checks") if isinstance(item.get("checks"), list) else []
         item["checks"] = [check for check in previous if check.get("id") != "C4"] + [
             {"id": "C4", "name": "图片规格", "status": "NA", "note": "未取得可读取的原图，文件体积与尺寸未验证"}]
+        if "status" in item:
+            item["status"] = _review_status(item)
         src = str(item.get("image", "")).strip()
         if not src or _is_remote(src):
             items.append(item)

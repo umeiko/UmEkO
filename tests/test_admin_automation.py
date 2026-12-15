@@ -317,6 +317,45 @@ def test_downloaded_client_can_manage_models_users_agents_skills_and_permissions
         assert service.store.user_for_token(session_cookie) is None
 
 
+def test_retire_atomic_qc_preserves_custom_agents_and_skills(admin_pair):
+    _, app, service, account, _, prefix = admin_pair
+    registry = service.agent_registry
+    original = registry.list()
+    assert not any(item["slug"].startswith("qc-") for item in original)
+    assert not any(item["name"].startswith("qc-") for item in service.store.default_skills())
+    name = "qc-flowchart-steps"
+    entry = name + ".md"
+    text = f"---\nname: {name}\ndescription: Fixture\n---\nFixture instructions"
+    service.store.upsert_default_skill(entry, text)
+    stock = registry.save({
+        "slug": name, "name": "流程图与操作步骤检查", "version": "1.0.0",
+        "description": "只检查流程图结构是否可执行，以及流程、判断和分支是否与操作步骤一致。",
+        "system_prompt": (
+            "只执行 qc-flowchart-steps 的原子任务。先调用 use_skill 加载该技能并遵循其输入、判定和输出要求。"
+            "直接处理所给资料，无须委派子智能体、写工作文档或生成 HTML 报告。通过 submit_results 直接交付检查结论，files=[]。"
+        ),
+        "skill_names": [entry], "group_name": "test_group", "disclosed_model_ids": [],
+    })
+    custom = registry.save({**stock, "slug": "qc-ui-details", "system_prompt": "Custom"})
+    with running_admin(app, prefix) as base:
+        env = {**os.environ, "UMEKO_ADMIN_URL": base, "UMEKO_ADMIN_USERNAME": account["username"],
+               "UMEKO_ADMIN_PASSWORD": "synthetic-password", "UMEKO_ADMIN_PROXY": "", "UMEKO_ADMIN_CA_FILE": ""}
+        command = [sys.executable, "-m", "scripts.retire_atomic_qc"]
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run(command, cwd=root, env=env, check=True, timeout=30)
+        assert registry.by_slug(name) == stock
+        subprocess.run([*command, "--apply"], cwd=root, env=env, check=True, timeout=30)
+        with pytest.raises(KeyError):
+            registry.by_slug(name)
+        retired = registry.get(stock["id"])
+        assert retired == {**stock, "enabled": False, "updated_at": retired["updated_at"]}
+        subprocess.run([*command, "--apply"], cwd=root, env=env, check=True, timeout=30)
+        assert registry.get(stock["id"]) == retired
+    assert registry.get(custom["id"]) == custom
+    assert service.store.default_skill(entry) == text
+    assert [registry.get(item["id"]) for item in original] == original
+
+
 def test_cli_output_redaction_and_preflight_before_mutation(admin_pair, tmp_path):
     _, app, _, account, _, prefix = admin_pair
     with running_admin(app, prefix) as base:

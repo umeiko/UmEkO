@@ -19,6 +19,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "builtin_skills"
 REPORT_SCRIPT = Path("doc-image-qc/render_report.py")
 # SHA-256 of UTF-8 text with normalized newlines: bundled v1 and the earlier stock library script.
 _STOCK_REPORT_DIGESTS = {
+    "f38bc47f916cf3a9bdbe4fc8104f42bccd88310c6d6b32120f14b2325e545896",
     "308b8f3c7d302a61a0e8f70ff04a43272277f21012a0a039a7819139ed2b9edb",
     "f6cd3e46c253121f5a7dd6159d3ced1fc894b1159b258fe21894df159a93a6cf",
     "014912f4d5f06edf383581d1613c133a306fd829cd8c6068c27e262aa8866a06",
@@ -27,6 +28,7 @@ _STOCK_REPORT_DIGESTS = {
     "9099203363b3e831dd7f0112cbfe280fb93b435f83ceb1def97bcd6150df1bc4",
 }
 _STOCK_SKILL_DIGESTS = {
+    "8bf66a1093641ec834c9b05e493693229ffde330e98a1d56651cb7a3c02c3f02",
     "31571eee715064c428968931c9fbd718e6808a4bbfd3d9f5b43c60c5c0cdd0a3",
     "ecc37fbff60b6a583c260d8c15c254043c8192c63351a2e3e7da25ee11b16da6",
     "a5ae14eee2dd9c6af4f5ad1f88044b750f8b8f16466ac8f7ffa79c91a4ed8d12",
@@ -34,18 +36,21 @@ _STOCK_SKILL_DIGESTS = {
     "2d08877be8ebaf950709cef13b6243903d144a590b48ff9e23fad299a263355e",
 }
 _STOCK_CHECK_DIGESTS = {
+    "592e4828c218ed45f20d1f9186c366e391a798fe5e38f25cdf888217a3eb506d",
     "70f707dbf854b63c13a7233f175fc97a2ce49adb85a02d02fe3a1c8f6a87dd2d",
     # Earlier stock checklists shipped in the legacy skills/<pack>/ layout.
     "a59341163956d3148a303afabd965b4787a441155c578105c2ffcd4ba8da953c",
     "230374c7a57bf56cc9cfa50153d1fbd71ca79aaa6b0f0a56d53db25c03504c61",
 }
 _STOCK_PROMPT_DIGESTS = {
+    "8f576726ac54ec5275a612fa1d789d00c40080d02ec5d541609be419d1dc1e56",
     "dc6c10041c234800375b04afcc40d86375b95815bba96cee68e485cb5a895454",
     "6cb2e6ef66310b9b5df714642db4fb21a446711a0e084ed8cdc0f0848f3ab359",
 }
 
 IMAGE_QC_PROMPT = """你是图像质检智能体，帮助用户检查图片质量、图文一致性与可见问题，并交付可下载的检查报告。
 收到图片质检任务时，先用 use_skill(name="doc-image-qc") 读取工作指引，再按需读取 checks.md。
+流程图按 checks.md 的 S2 逐步双向核对，结合图例、颜色和路径判断必选性与适用条件。图文对不清记 WARN，明确冲突记 FAIL。
 支持单张图片、多张图片、Markdown 图文文档及包含文档和图片的压缩包。
 用户用 HTTP/HTTPS 链接提供图片或文件时，先用 fetch_url(mode="download") 下载到当前会话，再按实际文件路径检查；不能把 URL 直接交给 image_reasoning。
 只有图片时检查可见内容；没有配套正文、参考界面或产品资料时，明确标记无法核对的项目，不能编造依据。
