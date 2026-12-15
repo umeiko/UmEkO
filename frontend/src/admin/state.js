@@ -22,13 +22,32 @@ export function notify(message, bad = false) {
     admin.toasts = admin.toasts.filter((t) => t.id !== id);
   }, 4500);
 }
-export async function api(method, path, body) {
-  const response = await fetch(appUrl(path), {
-    method,
-    credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body === undefined ? undefined : JSON.stringify(body),
+// XHR reports bytes sent by the browser. Only the final response confirms the OBS write.
+function sendFile(method, url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open(method, url);
+    request.setRequestHeader('Content-Type', 'application/octet-stream');
+    request.upload.onprogress = (event) => onProgress?.(event.loaded);
+    request.onload = () => {
+      const body = request.status === 204 ? null : request.responseText;
+      resolve(new Response(body, { status: request.status }));
+    };
+    request.onerror = () => reject(new Error(tr('上传连接中断，请先核对文件床中的对象。')));
+    request.send(file);
   });
+}
+export async function api(method, path, body, onProgress) {
+  const url = appUrl(path);
+  const response =
+    body instanceof Blob
+      ? await sendFile(method, url, body, onProgress)
+      : await fetch(url, {
+          method,
+          credentials: 'same-origin',
+          headers: body ? { 'Content-Type': 'application/json' } : {},
+          body: JSON.stringify(body),
+        });
   if (response.status === 401) {
     admin.user = null;
     settleConfirm(false);

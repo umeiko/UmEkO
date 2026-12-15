@@ -6,6 +6,7 @@ import UiIcon from '../../shared/UiIcon.vue';
 import HelpTip from '../../shared/HelpTip.vue';
 import { api, ask, notify } from '../state.js';
 import ObsFileBrowser from '../components/ObsFileBrowser.vue';
+import ObsUpload from '../components/ObsUpload.vue';
 import BrowserSettings from '../components/BrowserSettings.vue';
 
 const { tr, date } = useAdminI18n();
@@ -121,6 +122,12 @@ onMounted(refresh);
       <button :disabled="!listing?.obs_import || busy" @click="browseObs = true">
         {{ tr('从文件床拉取') }}
       </button>
+      <ObsUpload
+        folder="releases"
+        :disabled="busy || !listing"
+        :configured="listing?.obs_import"
+        :enabled="listing?.obs_upload"
+      />
       <HelpTip :text="tr('文件床由部署方配置，路径相对于指定的 OBS 前缀。')" />
       <button class="browser-settings" @click="configureBrowser = true">
         {{ tr('无头浏览器') }}
@@ -195,9 +202,10 @@ onMounted(refresh);
       <p v-else class="empty">{{ tr('此目录暂无文件') }}</p>
     </template>
   </section>
-  <BrowserSettings v-model="configureBrowser" />
+  <BrowserSettings v-model="configureBrowser" :allow-upload="listing?.obs_upload" />
   <ObsFileBrowser
     v-model="browseObs"
+    :allow-upload="listing?.obs_upload"
     :instance="listing?.instance"
     :destination="cwd"
     @imported="obsImported"

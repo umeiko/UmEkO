@@ -13,7 +13,8 @@ from threading import Lock
 from umeko.archives import ARCHIVE_SUFFIXES, extract_archive
 from umeko.config import Settings
 from umeko.file_operations import bounded_path, is_link
-from umeko.host.obs_checkpoints import CheckpointError, ObsObjects
+from umeko.host.filebed import AdminFilebed
+from umeko.host.obs_checkpoints import CheckpointError
 
 _INSTALL = Lock()
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -22,10 +23,6 @@ _NAMES = {"chrome", "chromium", "chromium-browser", "google-chrome", "google-chr
           "chrome-headless-shell", "headless_shell", "Google Chrome", "Chromium"}
 if os.name == "nt":
     _NAMES = {name + ".exe" for name in _NAMES}
-
-
-def approval_key() -> str:
-    return os.getenv("UMEKO_ADMIN_BROWSER_APPROVAL_KEY", "").strip() or "browser-approved.json"
 
 
 def browser_roots() -> list[Path]:
@@ -52,9 +49,9 @@ def _relative(value: str) -> str:
     return value
 
 
-def validate_source(key: str, path: str, data_root: Path) -> None:
+def validate_source(key: str, path: str, data_root: Path, filebed: AdminFilebed) -> None:
     if key:
-        if _relative(key) in {approval_key(), os.getenv("UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY", "").strip()}:
+        if _relative(key) in filebed.reserved:
             raise ValueError("不能将批准清单作为内核。")
         if path and (Path(_relative(path)).name not in _NAMES or Path(key).suffix.lower() not in ARCHIVE_SUFFIXES):
             raise ValueError("仅压缩包支持指定包内 Chrome 可执行文件。")
@@ -66,27 +63,20 @@ def validate_source(key: str, path: str, data_root: Path) -> None:
             raise ValueError("Chrome 路径不在部署允许的安装目录内。")
 
 
-def _local_binary(path: str, data_root: Path) -> Path:
+def _local_binary(path: str, data_root: Path, filebed: AdminFilebed) -> Path:
     binary = Path(path).resolve()
-    validate_source("", str(binary), data_root)
+    validate_source("", str(binary), data_root, filebed)
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError("Chrome 文件不存在或没有执行权限，请核对当前实例的路径。")
     return binary
 
 
-def _objects() -> ObsObjects:
-    bucket = os.getenv("UMEKO_ADMIN_FILES_OBS_BUCKET", "").strip()
-    prefix = os.getenv("UMEKO_ADMIN_FILES_OBS_PREFIX", "").strip()
-    if not bucket or not prefix:
-        raise ValueError("未配置运维文件床。")
-    return ObsObjects.configured(bucket=bucket, prefix=prefix, timeout=20, retries=0)
-
-
-def approved_digest(key: str) -> str:
+def approved_digest(key: str, filebed: AdminFilebed) -> str:
     """Pin the publisher's hash at configuration time, never a hash supplied by a tool or UI."""
     content = io.BytesIO()
     try:
-        _objects().read(_relative(approval_key()), content, 64 * 1024)
+        with filebed.open(timeout=20) as objects:
+            objects.read(_relative(filebed.browser_approval), content, 64 * 1024)
         mapping = json.loads(content.getvalue())
     except (OSError, ValueError, CheckpointError) as exc:
         raise ValueError("无法读取浏览器批准清单，请检查文件床、对象权限和 JSON 格式。") from exc
@@ -96,13 +86,13 @@ def approved_digest(key: str) -> str:
     return digest.lower()
 
 
-def _download(key: str, digest: str, directory: Path) -> Path:
+def _download(key: str, digest: str, directory: Path, filebed: AdminFilebed) -> Path:
     suffix = next((ext for ext in (".tar.gz", ".tar.xz", ".tar.bz2") if key.lower().endswith(ext)),
                   Path(key).suffix.lower())
     archive = suffix in ARCHIVE_SUFFIXES
     source = directory / ("bundle" + suffix if archive else "chrome.exe" if os.name == "nt" else "chrome")
-    with source.open("xb") as target:
-        _objects().read(key, target, _LIMIT)
+    with source.open("xb") as target, filebed.open(timeout=20) as objects:
+        objects.read(key, target, _LIMIT)
     checksum = hashlib.sha256()
     with source.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
@@ -132,7 +122,7 @@ def _entry(directory: Path, path: str) -> Path:
     return binary
 
 
-def _install(settings: Settings, root: Path) -> Path:
+def _install(settings: Settings, root: Path, filebed: AdminFilebed) -> Path:
     key, digest, path = settings.browser_obs_key, settings.browser_sha256, settings.browser_executable_path
     if not _SHA.fullmatch(digest):
         raise ValueError("浏览器版本尚未批准，请管理员重新保存配置。")
@@ -143,7 +133,7 @@ def _install(settings: Settings, root: Path) -> Path:
     with _INSTALL:
         if not release.exists():
             with tempfile.TemporaryDirectory(dir=root) as temporary:
-                bundle = _download(key, digest, Path(temporary))
+                bundle = _download(key, digest, Path(temporary), filebed)
                 _entry(bundle, path)
                 try:
                     bundle.rename(release)
@@ -157,16 +147,17 @@ def _install(settings: Settings, root: Path) -> Path:
     return binary
 
 
-def resolve_browser(settings: Settings, data_root: Path) -> str | None:
+def resolve_browser(settings: Settings, data_root: Path, *, filebed: AdminFilebed | None = None) -> str | None:
     """Called only by a probe or an actual browser launch, never during process or agent startup."""
     key, path = settings.browser_obs_key, settings.browser_executable_path
-    validate_source(key, path, data_root)
+    filebed = filebed or AdminFilebed.from_environment()
+    validate_source(key, path, data_root, filebed)
     binary = None
     try:
         if key:
-            binary = _install(settings, data_root / "browser-runtime")
+            binary = _install(settings, data_root / "browser-runtime", filebed)
         elif path:
-            binary = _local_binary(path, data_root)
+            binary = _local_binary(path, data_root, filebed)
     except CheckpointError as exc:
         raise ValueError("内核下载失败，请检查文件床权限、对象路径和 384 MiB 大小限制。") from exc
     except OSError as exc:

@@ -1771,6 +1771,10 @@
       "title": "Obs Import",
       "type": "boolean"
     },
+    "obs_upload": {
+      "title": "Obs Upload",
+      "type": "boolean"
+    },
     "sevenzip_active": {
       "title": "Sevenzip Active",
       "type": "boolean"
@@ -1786,6 +1790,7 @@
     "directory",
     "entries",
     "obs_import",
+    "obs_upload",
     "sevenzip_install",
     "sevenzip_active"
   ],
@@ -2127,6 +2132,34 @@
     "path"
   ],
   "title": "ObsImport",
+  "type": "object"
+}
+```
+
+### ObsUploadResult
+
+```json
+{
+  "properties": {
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "sha256": {
+      "title": "Sha256",
+      "type": "string"
+    },
+    "size": {
+      "title": "Size",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "key",
+    "size",
+    "sha256"
+  ],
+  "title": "ObsUploadResult",
   "type": "object"
 }
 ```

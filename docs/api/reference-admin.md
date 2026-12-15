@@ -2,7 +2,7 @@
 
 > 自动生成：请修改源码或生成器，不直接编辑本文件。
 
-共 **92** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
+共 **93** 个 HTTP 操作。[下载 OpenAPI](openapi-admin.json) · [数据结构](schemas.md)
 
 路径为应用内部路由；带前缀部署时在公共 URL 前加 `UMEKO_ADMIN_BASE_PATH`。认证与操作行为来自运行时管理契约。
 
@@ -25,6 +25,7 @@
 | GET | `/admin/v1/server-files/download` | 下载运维文件 |
 | GET | `/admin/v1/server-files/obs` | 浏览文件床目录 |
 | GET | `/admin/v1/server-files/obs/preview` | 预览文件床对象 |
+| PUT | `/admin/v1/server-files/obs/{key}` | 上传运维文件到文件床 |
 | POST | `/admin/v1/server-files/operation` | 复制、移动或新建运维文件夹 |
 | POST | `/admin/v1/server-files/import-obs` | 从运维 OBS 文件床导入 |
 | POST | `/admin/v1/server-files/sevenzip` | 启用已批准的 7-Zip |
@@ -240,7 +241,7 @@ expired 仅清理已到期工作区，idle 也清理未到期的空闲工作区�
 
 认证：`umeko_admin` Cookie。
 
-列出当前实例运维目录的一层文件，返回 cwd、服务器目录与 instance。导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。
+列出当前实例运维目录的一层文件，返回 cwd、服务器目录与 instance。导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。obs_import 和 obs_upload 分别表示文件床读取和上传配置，实际访问还取决于对象存储权限。
 
 | 参数 | 位置 | 必填 | 类型与约束 |
 | --- | --- | --- | --- |
@@ -308,6 +309,35 @@ expired 仅清理已到期工作区，idle 也清理未到期的空闲工作区�
 | 响应码 | 内容 |
 | --- | --- |
 | 200 | application/json: ObsFilePreview |
+| 422 | application/json: HTTPValidationError |
+| 401 | 未登录、会话失效或不是管理员。 |
+
+## PUT /admin/v1/server-files/obs/{key}
+
+上传运维文件到文件床
+
+认证：`umeko_admin` Cookie。
+
+仅管理员且部署方开启上传时可用。key 是运维前缀内的相对路径，使用 / 分隔。以 application/octet-stream 发送非空原始文件，最大 500 MiB，同名对象会替换，建议使用新版本路径。返回 key、size 和 SHA-256。禁止写入批准清单，上传不会授予执行权限或触发加载。
+
+| 参数 | 位置 | 必填 | 类型与约束 |
+| --- | --- | --- | --- |
+| `key` | path | 是 | `{"maxLength": 1024, "minLength": 1, "title": "Key", "type": "string"}` |
+
+请求体：必填。
+
+`application/octet-stream` → `string`
+
+```json
+{
+  "format": "binary",
+  "type": "string"
+}
+```
+
+| 响应码 | 内容 |
+| --- | --- |
+| 200 | application/json: ObsUploadResult |
 | 422 | application/json: HTTPValidationError |
 | 401 | 未登录、会话失效或不是管理员。 |
 

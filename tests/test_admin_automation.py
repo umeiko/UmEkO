@@ -17,6 +17,8 @@ import pytest
 import uvicorn
 
 from umeko.config import ModelConfig, Settings
+from umeko.host.filebed import AdminFilebed
+from umeko.host.obs_checkpoints import ObsObjects
 from umeko.server.admin import create_admin_app
 from umeko.server.admin_automation import SKILL_ROOT, SKILL_FILES
 from umeko.server import build_info
@@ -109,6 +111,8 @@ def test_download_is_public_but_management_schema_and_operations_require_admin(a
                     assert "401" in operation["responses"]
                 assert operation["x-umeko-automatic-retry"] is False
         assert schema["paths"]["/admin/v1/models/{model_id}"]["put"]["requestBody"]
+        upload = schema["paths"]["/admin/v1/server-files/obs/{key}"]["put"]
+        assert "application/octet-stream" in upload["requestBody"]["content"]
         assert "反转" in schema["paths"]["/admin/v1/default-skills/{name}/toggle"]["post"]["description"]
         assert "SHA-256" in schema["paths"]["/admin/v1/skill-security/batch"]["post"]["description"]
         client.post(prefix + "/admin/logout")
@@ -253,6 +257,30 @@ def test_sql_diagnostic_checks_schema_parameters_and_rolls_back_bulk_writes(admi
         limited = client.post(url, json={"sql": "SELECT * FROM messages WHERE session_id = ?", "params": ["sql-limit"]})
         assert limited.headers["cache-control"] == "no-store"
         assert len(limited.json()["rows"]) == max_rows and limited.json()["truncated"] is True
+
+
+def test_downloaded_client_uploads_raw_file_with_prefix(admin_pair, tmp_path, monkeypatch):
+    _, _, service, account, _, prefix = admin_pair
+    service.admin_filebed = AdminFilebed(bucket="test-bed", prefix="operations", allow_upload=True)
+    app = create_admin_app(service.settings, service, service.store)
+    saved = {}
+
+    class Storage:
+        @staticmethod
+        def put(key, source):
+            saved[key] = source.read_bytes()
+
+    monkeypatch.setattr(ObsObjects, "configured", staticmethod(lambda **kwargs: Storage()))
+    package = tmp_path / "package.bin"
+    package.write_bytes(b"\x00test payload\xff")
+    key = "releases/fixture 01.bin"
+    with running_admin(app, prefix) as base:
+        with client_module.AdminClient(base, account["username"], "synthetic-password") as client:
+            with pytest.raises(ValueError):
+                client.request("PUT", "/admin/v1/runtime-config", upload=package)
+            receipt = client.request("PUT", "/admin/v1/server-files/obs/" + key, upload=package)
+            assert receipt["sha256"] == hashlib.sha256(package.read_bytes()).hexdigest()
+            assert saved == {key: package.read_bytes()}
 
 
 def test_downloaded_client_can_manage_models_users_agents_skills_and_permissions(admin_pair):

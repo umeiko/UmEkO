@@ -158,6 +158,9 @@ class ObsObjects:
     def __init__(
         self, endpoint, bucket, prefix, access_key, secret_key, *, token=None, ca_file=None, timeout=20, retries=1,
     ):
+        # Deployment settings sometimes supply a DNS name without a URL scheme.
+        if endpoint and "://" not in endpoint:
+            endpoint = "https://" + endpoint
         endpoint_parts = urlsplit(endpoint)
         if (endpoint_parts.scheme != "https" or not endpoint_parts.hostname
                 or endpoint_parts.username or endpoint_parts.password

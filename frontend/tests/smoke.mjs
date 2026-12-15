@@ -51,6 +51,10 @@ async function checkBrowserSettings(page, context, adminBase, prefix) {
   await dialog.getByRole('button', { name: '浏览文件床' }).click();
   const picker = page.getByRole('dialog', { name: '文件床浏览与预览' });
   await picker.getByRole('button', { name: '打开目录 releases' }).click();
+  await picker.getByRole('button', { name: '上传到文件床' }).click();
+  const upload = page.getByRole('dialog', { name: '上传到文件床' });
+  await upload.getByText('拖放文件到这里，或点击选择').waitFor();
+  await upload.getByRole('button', { name: '取消' }).click();
   await picker.getByRole('button', { name: /chromium.zip/ }).click();
   await picker.getByRole('button', { name: '选择此内核' }).click();
   assert.equal(await dialog.locator('#browser-key').inputValue(), 'releases/chromium.zip');
@@ -95,6 +99,11 @@ async function checkServerFiles(page, context, adminBase) {
   const api = adminBase + '/admin/v1/server-files';
   await page.locator('#tab-server-files').click();
   const panel = page.locator('#page-server-files');
+  await panel.getByRole('button', { name: '上传到文件床' }).click();
+  const upload = page.getByRole('dialog', { name: '上传到文件床' });
+  await upload.getByText('文件床未配置').waitFor();
+  assert.equal(await upload.locator('input[type=file]').count(), 0);
+  await page.keyboard.press('Escape');
   await panel.getByRole('button', { name: '打开目录 releases' }).click();
   await panel.getByRole('button', { name: 'readme.txt', exact: true }).click();
   const destination = page.locator('#field-destination');
@@ -123,9 +132,57 @@ async function checkServerFiles(page, context, adminBase) {
 async function checkFilebedPreview(page, context, adminBase, prefix) {
   const api = adminBase + '/admin/v1/server-files';
   await page.locator('#tab-server-files').click();
+  const upload = page.getByRole('dialog', { name: '上传到文件床' });
+  const key = upload.locator('input[type=text]');
+  const submit = upload.getByRole('button', { name: '上传', exact: true });
+  const close = upload.locator('.modal-footer').getByRole('button', { name: '关闭' });
+  await page.getByRole('button', { name: '上传到文件床' }).click();
+  const picker = page.waitForEvent('filechooser');
+  await upload.getByText('拖放文件到这里，或点击选择').click();
+  await (
+    await picker
+  ).setFiles({ name: 'fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('test upload') });
+  assert.equal(await key.inputValue(), 'releases/fixture.txt');
+  await screenshot(page, 'admin-obs-upload', prefix);
+  await key.fill('../fixture.txt');
+  await submit.click();
+  await upload.getByText('文件床对象路径无效').waitFor();
+  await key.fill('browser-approved.json');
+  await submit.click();
+  await upload.getByText('该对象由文件床发布者维护').waitFor();
+  await key.fill('releases/fixture.txt');
+  const uploadUrl = api + '/obs/releases/fixture.txt';
+  const uploaded = page.waitForResponse(
+    (r) => r.url() === uploadUrl && r.request().method() === 'PUT',
+  );
+  await submit.click();
+  const result = await uploaded;
+  assert.equal(result.status(), 200);
+  const receipt = await result.json();
+  assert.equal(receipt.size, 11);
+  await upload.getByText(receipt.sha256).waitFor();
+  await upload.getByRole('button', { name: '复制摘要' }).click();
+  await upload.getByText('已复制').waitFor();
+  await screenshot(page, 'admin-obs-receipt', prefix);
+  await close.click();
   await page.getByRole('button', { name: '从文件床拉取' }).click();
   const dialog = page.getByRole('dialog').filter({ hasText: '文件床浏览与预览' });
   await dialog.getByRole('button', { name: '打开目录 releases' }).click();
+  await dialog.getByRole('button', { name: /fixture.txt/ }).click();
+  assert.equal(await dialog.locator('pre').textContent(), 'test upload');
+  await dialog.getByRole('button', { name: '上传到文件床' }).click();
+  await upload.locator('.drop-zone').evaluate((zone) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['second file'], 'release notes.txt'));
+    zone.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+  });
+  assert.equal(await key.inputValue(), 'releases/release notes.txt');
+  await submit.click();
+  await upload.getByText('releases/release notes.txt').waitFor();
+  await close.click();
+  await dialog.getByRole('button', { name: 'release notes.txt' }).waitFor();
+  await dialog.getByText('second file', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('#obs-key').inputValue(), 'releases/release notes.txt');
   await dialog.getByRole('button', { name: /sample.png/ }).click();
   const sample = dialog.getByRole('img', { name: 'releases/sample.png' });
   await sample.waitFor();
@@ -153,9 +210,25 @@ async function checkFilebedPreview(page, context, adminBase, prefix) {
   await dialog.getByRole('button', { name: '预览', exact: true }).click();
   await dialog.locator('pre').waitFor();
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await page.route(api + '?*', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), obs_upload: false } });
+  });
+  const refreshed = page.waitForResponse((r) => r.url().startsWith(api + '?'));
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await refreshed;
+  await panel.getByRole('button', { name: '上传到文件床' }).click();
+  await upload.getByText('文件床上传未开启').waitFor();
+  await upload.getByText('UMEKO_ADMIN_FILES_OBS_UPLOAD=true').waitFor();
+  assert.equal(await upload.locator('input[type=file]').count(), 0);
+  await close.click();
   await page.getByRole('button', { name: '退出登录' }).click();
   await page.locator('#l-user').waitFor();
   assert.equal((await context.request.get(known.href)).status(), 401);
+  assert.equal(
+    (await context.request.put(uploadUrl, { data: Buffer.from('ignored') })).status(),
+    401,
+  );
 }
 const freePort = () =>
   new Promise((resolve) => {

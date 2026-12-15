@@ -55,23 +55,40 @@ class AdminClient:
             urllib.request.HTTPSHandler(context=context),
             urllib.request.HTTPCookieProcessor(self.cookies), NoRedirect())
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, *, upload: Path | None = None):
         parsed = urllib.parse.urlsplit(path)
         decoded = urllib.parse.unquote(parsed.path)
         if (parsed.scheme or parsed.netloc or parsed.fragment or not decoded.startswith("/admin/")
                 or "\\" in decoded or any(part in {".", ".."} for part in decoded.split("/"))):
             raise ValueError("仅接受 /admin/... 内部路径；管理前缀由 UMEKO_ADMIN_URL 提供。")
-        payload = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
-        request = urllib.request.Request(self.base + path, data=payload, method=method.upper(),
-                                         headers={"Accept": "application/json", "Content-Type": "application/json"})
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        if upload is not None:
+            if (method.upper() != "PUT" or body is not None or parsed.query
+                    or not decoded.startswith("/admin/v1/server-files/obs/")):
+                raise ValueError("文件上传只支持 PUT 到管理文件床的对象路径")
+            headers["Content-Type"] = "application/octet-stream"
+            with upload.open("rb") as stream:
+                size = os.fstat(stream.fileno()).st_size
+                if not 0 < size <= 500 * 1024 * 1024:
+                    raise ValueError("请选择非空且不超过 500 MiB 的文件")
+                headers["Content-Length"] = str(size)
+                reply = self._send(method, urllib.parse.quote(decoded), stream, headers)
+        else:
+            payload = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
+            reply = self._send(method, path, payload, headers)
+        return reply
+
+    def _send(self, method, path, payload, headers):
+        request = urllib.request.Request(self.base + path, data=payload, method=method.upper(), headers=headers)
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
                 raw = response.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
             try:
-                detail = json.loads(exc.read())
-            except (ValueError, UnicodeDecodeError):
+                with exc:
+                    detail = json.loads(exc.read())
+            except ValueError:
                 detail = "管理服务返回非 JSON 错误；请核对端口、前缀及代理规则。"
             raise AdminAPIError(exc.code, detail) from None
         except (urllib.error.URLError, TimeoutError) as exc:
@@ -99,7 +116,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("method", choices=["GET", "POST", "PUT", "PATCH", "DELETE"])
     parser.add_argument("path", help="/admin/v1/...，不重复加部署前缀")
-    parser.add_argument("--json-file", type=Path, help="UTF-8 请求 JSON 文件，避免把密钥放进命令行")
+    data = parser.add_mutually_exclusive_group()
+    data.add_argument("--json-file", type=Path, help="UTF-8 请求 JSON 文件，避免把密钥放进命令行")
+    data.add_argument("--upload-file", type=Path, help="向文件床 PUT 原始文件，最大 500 MiB")
     parser.add_argument("--output", type=Path, help="保存遮蔽凭据后的 JSON")
     parser.add_argument("--secrets-output", type=Path, help="将完整响应保留到调用者指定的新文件；不得粘贴到聊天")
     args = parser.parse_args()
@@ -114,7 +133,7 @@ def main():
                 private = stack.enter_context(os.fdopen(descriptor, "w", encoding="utf-8"))
             output = stack.enter_context(args.output.open("w", encoding="utf-8")) if args.output else None
             with AdminClient(*values, ca_file=os.getenv("UMEKO_ADMIN_CA_FILE"), proxy=os.getenv("UMEKO_ADMIN_PROXY")) as client:
-                result = client.request(args.method, args.path, body)
+                result = client.request(args.method, args.path, body, upload=args.upload_file)
             if private:
                 json.dump(result, private, ensure_ascii=False, indent=2)
             text = json.dumps(redact(result), ensure_ascii=True, indent=2) + "\n"

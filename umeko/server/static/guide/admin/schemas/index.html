@@ -1062,6 +1062,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#obsuploadresult" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ObsUploadResult
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#validationerror" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1912,6 +1923,17 @@
     <span class="md-ellipsis">
       
         ObsImport
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#obsuploadresult" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ObsUploadResult
       
     </span>
   </a>
@@ -2866,6 +2888,10 @@
 <span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Obs Import"</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"boolean"</span>
 <span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"obs_upload"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Obs Upload"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"boolean"</span>
+<span class="w">    </span><span class="p">},</span>
 <span class="w">    </span><span class="nt">"sevenzip_active"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
 <span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Sevenzip Active"</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"boolean"</span>
@@ -2881,6 +2907,7 @@
 <span class="w">    </span><span class="s2">"directory"</span><span class="p">,</span>
 <span class="w">    </span><span class="s2">"entries"</span><span class="p">,</span>
 <span class="w">    </span><span class="s2">"obs_import"</span><span class="p">,</span>
+<span class="w">    </span><span class="s2">"obs_upload"</span><span class="p">,</span>
 <span class="w">    </span><span class="s2">"sevenzip_install"</span><span class="p">,</span>
 <span class="w">    </span><span class="s2">"sevenzip_active"</span>
 <span class="w">  </span><span class="p">],</span>
@@ -3198,6 +3225,31 @@
 <span class="w">    </span><span class="s2">"path"</span>
 <span class="w">  </span><span class="p">],</span>
 <span class="w">  </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ObsImport"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"object"</span>
+<span class="p">}</span>
+</code></pre></div>
+<h2 id="obsuploadresult">ObsUploadResult<a class="headerlink" href="#obsuploadresult" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"properties"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Key"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"string"</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"sha256"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Sha256"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"string"</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Size"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"integer"</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"required"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="s2">"key"</span><span class="p">,</span>
+<span class="w">    </span><span class="s2">"size"</span><span class="p">,</span>
+<span class="w">    </span><span class="s2">"sha256"</span>
+<span class="w">  </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ObsUploadResult"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"object"</span>
 <span class="p">}</span>
 </code></pre></div>

@@ -24,7 +24,8 @@ OPERATIONS = {
     "server_file_listing": (
         "浏览服务器运维文件",
         "列出当前实例运维目录的一层文件，返回 cwd、服务器目录与 instance。"
-        "导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。",
+        "导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。"
+        "obs_import 和 obs_upload 分别表示文件床读取和上传配置，实际访问还取决于对象存储权限。",
     ),
     "download_server_file": ("下载运维文件", "按相对 path 下载当前实例运维目录中的普通文件，响应为附件。"),
     "list_filebed_objects": (
@@ -36,6 +37,12 @@ OPERATIONS = {
         "预览文件床对象",
         "按相对 key 读取。文本返回前 64 KiB，HTML 和 SVG 按文本处理。常见图片返回限尺寸预览。"
         "超过上限或不支持内容预览的对象返回元数据。预览不会写入服务器运维目录。",
+    ),
+    "upload_filebed_object": (
+        "上传运维文件到文件床",
+        "仅管理员且部署方开启上传时可用。key 是运维前缀内的相对路径，使用 / 分隔。"
+        "以 application/octet-stream 发送非空原始文件，最大 500 MiB，同名对象会替换，建议使用新版本路径。"
+        "返回 key、size 和 SHA-256。禁止写入批准清单，上传不会授予执行权限或触发加载。",
     ),
     "operate_server_file": (
         "复制、移动或新建运维文件夹",

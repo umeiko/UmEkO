@@ -5,12 +5,14 @@ import UiModal from '../../shared/UiModal.vue';
 import { useAdminI18n } from '../../shared/adminI18n.js';
 import { bytes } from '../../shared/api.js';
 import { api } from '../state.js';
+import ObsUpload from './ObsUpload.vue';
 
 const props = defineProps({
   modelValue: Boolean,
   instance: String,
   destination: String,
   pickOnly: Boolean,
+  allowUpload: Boolean,
 });
 const emit = defineEmits(['update:modelValue', 'imported', 'picked']);
 const { tr, date } = useAdminI18n();
@@ -83,6 +85,12 @@ async function openFile(value = key.value) {
   }
 }
 
+function showUploaded(receipt) {
+  filename.value = '';
+  void loadFolder(receipt.key.split('/').slice(0, -1).join('/'));
+  void openFile(receipt.key);
+}
+
 async function importSelected() {
   const selected = key.value;
   if (!selected.trim() || importing.value) return;
@@ -142,6 +150,14 @@ watch(
             {{ tr('上一级') }}
           </button>
           <code :title="'/' + folder">/{{ folder }}</code>
+          <ObsUpload
+            compact
+            configured
+            :folder="folder"
+            :disabled="folderBusy || importing"
+            :enabled="allowUpload"
+            @uploaded="showUploaded"
+          />
         </div>
         <p v-if="folderError" class="feedback bad" role="alert">{{ folderError }}</p>
         <ul v-if="entries.length" class="obs-entries">
@@ -240,6 +256,8 @@ watch(
   flex-wrap: wrap;
 }
 .obs-location code {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .obs-entries {

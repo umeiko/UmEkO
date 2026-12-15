@@ -573,6 +573,10 @@
             "title": "Obs Import",
             "type": "boolean"
           },
+          "obs_upload": {
+            "title": "Obs Upload",
+            "type": "boolean"
+          },
           "sevenzip_active": {
             "title": "Sevenzip Active",
             "type": "boolean"
@@ -588,6 +592,7 @@
           "directory",
           "entries",
           "obs_import",
+          "obs_upload",
           "sevenzip_install",
           "sevenzip_active"
         ],
@@ -889,6 +894,29 @@
           "path"
         ],
         "title": "ObsImport",
+        "type": "object"
+      },
+      "ObsUploadResult": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "size",
+          "sha256"
+        ],
+        "title": "ObsUploadResult",
         "type": "object"
       },
       "ValidationError": {
@@ -3711,7 +3739,7 @@
     },
     "/admin/v1/server-files": {
       "get": {
-        "description": "列出当前实例运维目录的一层文件，返回 cwd、服务器目录与 instance。导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。",
+        "description": "列出当前实例运维目录的一层文件，返回 cwd、服务器目录与 instance。导航使用相对 path，空 path 回到根。后续请求附 instance 可防止误到另一实例。obs_import 和 obs_upload 分别表示文件床读取和上传配置，实际访问还取决于对象存储权限。",
         "operationId": "server_file_listing_admin_v1_server_files_get",
         "parameters": [
           {
@@ -4042,6 +4070,72 @@
         ],
         "x-umeko-automatic-retry": false,
         "x-umeko-mutating": false
+      }
+    },
+    "/admin/v1/server-files/obs/{key}": {
+      "put": {
+        "description": "仅管理员且部署方开启上传时可用。key 是运维前缀内的相对路径，使用 / 分隔。以 application/octet-stream 发送非空原始文件，最大 500 MiB，同名对象会替换，建议使用新版本路径。返回 key、size 和 SHA-256。禁止写入批准清单，上传不会授予执行权限或触发加载。",
+        "operationId": "upload_filebed_object_admin_v1_server_files_obs__key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObsUploadResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录、会话失效或不是管理员。"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "umeko_admin": []
+          }
+        ],
+        "summary": "上传运维文件到文件床",
+        "tags": [
+          "server files"
+        ],
+        "x-umeko-automatic-retry": false,
+        "x-umeko-mutating": true
       }
     },
     "/admin/v1/server-files/operation": {

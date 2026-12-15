@@ -389,6 +389,9 @@ def test_web_activation_uses_publisher_manifest(files_admin, object_store, monke
     with client:
         _login(client, prefix)
         instance = client.get(url).raise_for_status().json()["instance"]
+        assert not client.get(url).json()["obs_upload"]
+        response = client.put(url + "/obs/item", content=b"test", headers={"Content-Type": "application/octet-stream"})
+        assert response.status_code == 403
         path = "native.bin"
         imported = {"instance": instance, "path": path, "key": key}
         client.post(url + "/import-obs", json=imported).raise_for_status()

@@ -40,15 +40,74 @@ Linux 可用独立的 `7zz` 或 `7zzs`。Windows 可用独立的 `7za.exe`，具
 
 文件整理使用模型工具 `file_operate`，不需要在生产环境开放通用命令执行。Web/机器任务仅可操作当前 Session 的 `workspace/`、`attachments/`、`generate/`，CLI 的新文件整理工具仅可操作当前产物目录。文本写入仍保留原来的产物目录限制。
 
-#### 通过管理控制台使用文件床
+#### 通过管理控制台使用文件床 {#admin-filebed}
 
 管理控制台的「服务器文件」对应当前实例 `UMEKO_DATA_ROOT/ops-files`。可查看当前实际目录、进入子目录、创建文件夹、下载、复制或移动文件。部署时可在该路径挂载专用持久卷。会话数据、技能库和托管可执行文件各有独立的目录和访问方式。
 
-文件床导入使用 `umeko[obs]` 和部署配置中的 `UMEKO_OBS_ENDPOINT`、凭据及可选 CA。另设 `UMEKO_ADMIN_FILES_OBS_BUCKET` 和 `UMEKO_ADMIN_FILES_OBS_PREFIX`，为服务账户授予此前缀的对象读取权限。浏览目录还需要限定此前缀的桶对象列举权限（`ListBucket`）。只有对象读取权限时，可直接填写已知的相对对象路径预览或拉取。单次拉取上限 128 MiB。文件床可以独立于 OBS 工作区模式启用。
+文件床需要 `umeko[obs]`。可与其他业务复用同一环境的桶，使用独立的运维前缀。
+浏览目录需要限定此前缀的桶对象列举权限（`ListBucket`）。只有对象读取权限时也可填写相对路径预览或拉取。
+单次拉取上限 128 MiB。无头浏览器可直接从文件床按需加载最大 384 MiB 的内核包。
+
+**宿主嵌入**时，在宿主读完当前环境配置、构造子应用的位置加入下面的适配。
+将示例中的 `storage`、`load_credentials` 和前缀替换为宿主的存储配置、解密函数和运维目录。
+代码位置见 `umeko/host/filebed.py` 和 `umeko/server/app.py` 的注释。
+
+```python
+from umeko.host.filebed import AdminFilebed
+from umeko.server.app import create_app
+
+
+def build_workbench(settings, storage, load_credentials):
+    # 仅从宿主解析当前环境的配置。每次打开文件床调用一次，返回 (AK, SK) 或 (AK, SK, token)。
+    def credentials():
+        pair = load_credentials()
+        return pair.access_key, pair.secret_key
+
+    filebed = AdminFilebed(
+        endpoint=storage.endpoint,  # 主机名会补 https://，也可传完整 HTTPS 源站地址
+        bucket=storage.bucket,     # 跟随宿主环境切换
+        prefix="service/admin-files",  # 与其他静态包并列，不能使用桶根目录
+        credentials=credentials,   # 传函数本身，启动时不取密钥
+        allow_upload=False,        # 配置写权限后按需开启
+    )
+    return create_app(settings, admin_filebed=filebed)
+```
+
+宿主若已有 `create_app(...)`，只需补上 `admin_filebed` 参数并保留原有参数。
+管理应用复用该应用的 `app.state.agent_service` 和 `app.state.store`。
+私有 CA 通过 `ca_file` 传容器内 PEM 路径。显式传入的文件床独立于环境变量，
+运行时取凭据，无需把宿主的解密结果复制到进程环境、模型配置或数据库。
+内嵌配置默认使用 `approved-7zip.json` 和 `browser-approved.json`，可分别用
+`sevenzip_approval` 和 `browser_approval` 指定相对路径。将前者设为空字符串可关闭网页启用 7-Zip。
+
+**独立进程**在运行环境设置以下变量。完整模板见 `docker.env.example`。
+
+| 配置 | 来源 |
+| --- | --- |
+| `UMEKO_OBS_ENDPOINT` | 当前环境的 OBS 主机名或 HTTPS 地址 |
+| `UMEKO_OBS_BUCKET` | 当前环境的公共业务桶名。单独配置 `UMEKO_ADMIN_FILES_OBS_BUCKET` 时后者优先 |
+| `UMEKO_ADMIN_FILES_OBS_PREFIX` | 必填运维目录，如 `service/admin-files`。不继承 `UMEKO_OBS_PREFIX` |
+| `UMEKO_OBS_ACCESS_KEY_ID`、`UMEKO_OBS_SECRET_ACCESS_KEY` | 由密钥管理服务注入，可选临时令牌 `UMEKO_OBS_SECURITY_TOKEN` 和 CA 路径 `UMEKO_OBS_CA_FILE` |
+| `UMEKO_ADMIN_FILES_OBS_UPLOAD` | 默认为关闭，设为 `true` 允许管理员向运维前缀上传 |
+
+**存储隔离**。文件床配置不会启用工作区检查点。后者仍需显式开启
+`UMEKO_EXPERIMENTAL_OBS_REPLICAS`，并满足 [OBS 工作区](obs-replica-checkpoints.md) 的独立部署条件。
+已启用工作区 OBS 时，若同桶的两个前缀相同或互相包含，服务会停用运维文件床并记录告警。
+
+**发布与验收**。优先给服务只读权限。需要网页上传时，给运维包目录授予写入权限，
+用桶策略禁止服务账号写批准清单。仅受信发布者可通过对象存储控制台或受控的发布流水线更新清单。
+不要放宽其他业务的匿名上传前缀。普通上传不会修改批准清单、启用 7-Zip 或启动 Chrome。
+
+1. 在隔离环境登录管理页，检查「服务器文件」。确认只看到对应运维前缀，未登录无法访问。
+2. 在「服务器文件」点「上传到文件床」，或在文件床目录点「上传」。未开启时弹窗会显示配置说明。
+   开启后上传版本化文件，确认写入成功后复制 SHA-256 与本地比对。最大 500 MiB，
+   同名会覆盖。网关需允许对应大小和耗时，实例临时目录需有足够空间。大包也可通过对象存储控制台发布。
+3. 到另一实例核对文件床对象，按下面的批准步骤分别验证 7-Zip 和 [Chrome](#headless-browser)。
+   复用桶不共享实例本地安装目录。核对既有工作区模式及会话文件读写未改变。
 
 管理页「从文件床拉取」支持进入 OBS 目录、分页和预览。UTF-8 文本最多显示前 64 KiB，HTML 和 SVG 显示源码。8 MiB 以内的常见图片可查看限尺寸预览。二进制和其他格式显示文件大小、修改时间等信息。点击「拉取到当前目录」才会写入服务器运维目录。
 
-需要网页启用 7-Zip 时，保持 `SEVENZIP_PATH` 留空，并设置 `UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY=approved-7zip.json`。由获授权的文件床发布者上传二进制和这个 JSON 文件：
+需要网页启用 7-Zip 时，保持 `SEVENZIP_PATH` 留空。独立进程还需设置 `UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY=approved-7zip.json`。由获授权的文件床发布者上传二进制和这个 JSON 文件。
 
 ```json
 {

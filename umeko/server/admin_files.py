@@ -17,12 +17,13 @@ from threading import RLock
 from typing import Annotated, Literal
 from uuid import uuid4
 
+from anyio import open_file, to_thread
 from fastapi import Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from umeko.file_operations import bounded_path, is_link, operate_files
-from umeko.host.browser_runtime import approval_key
+from umeko.host.filebed import AdminFilebed, FilebedConfigurationError
 from umeko.host.obs_checkpoints import CheckpointError, ObsObjects
 from umeko.images import ImageInputError, image_data_url
 from umeko.sevenzip_runtime import install_seven_zip, managed_seven_zip, seven_zip_release_root
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 _SHA = re.compile(r"[0-9a-f]{64}")
 _INVALID_NAME = re.compile(r'[\x00-\x1f\\:<>|"*?]')
 _MAX_IMPORT = 128 * 1024 * 1024
+_MAX_UPLOAD = 500 * 1024 * 1024
 _MAX_BINARY = 64 * 1024 * 1024
 _MAX_APPROVAL = 64 * 1024
 _MAX_TEXT_PREVIEW = 64 * 1024
@@ -61,8 +63,15 @@ class FileListing(BaseModel):
     directory: str
     entries: list[FileEntry]
     obs_import: bool
+    obs_upload: bool
     sevenzip_install: bool
     sevenzip_active: bool
+
+
+class ObsUploadResult(BaseModel):
+    key: str
+    size: int
+    sha256: str
 
 
 class ObsFileEntry(BaseModel):
@@ -164,31 +173,16 @@ def _list_entries(directory: Path) -> list[FileEntry]:
     return sorted(entries, key=lambda entry: (not entry.directory, entry.name.casefold(), entry.name))
 
 
-def _source_config() -> tuple[str, str, str]:
-    return (os.getenv("UMEKO_ADMIN_FILES_OBS_BUCKET", "").strip(),
-            os.getenv("UMEKO_ADMIN_FILES_OBS_PREFIX", "").strip(),
-            os.getenv("UMEKO_ADMIN_SEVENZIP_APPROVAL_KEY", "").strip())
-
-
-def _objects(bucket: str, prefix: str) -> ObsObjects:
-    if not bucket or not prefix:
-        raise HTTPException(503, "文件床未配置")
-    try:
-        return ObsObjects.configured(bucket=bucket, prefix=prefix, timeout=10, retries=0)
-    except ValueError as exc:
-        raise HTTPException(503, "文件床配置不可用，请检查 OBS 配置") from exc
-
-
-def _check_object_key(key: str, approval: str) -> str:
+def _check_object_key(key: str, filebed: AdminFilebed) -> str:
     relative = _relative(key)
-    if relative in {approval, approval_key()}:
+    if relative in filebed.reserved:
         raise HTTPException(403, "该对象由文件床发布者维护")
     return relative
 
 
-def _entry_key(name: str, namespace: str, folder_prefix: str, approval: str) -> str | None:
+def _entry_key(name: str, namespace: str, folder_prefix: str, filebed: AdminFilebed) -> str | None:
     key = name.removeprefix(namespace).removesuffix("/")
-    if (key in {approval, approval_key()} or not name.startswith(folder_prefix)
+    if (key in filebed.reserved or not name.startswith(folder_prefix)
             or not name.removeprefix(folder_prefix).removesuffix("/")):
         return None
     try:
@@ -198,12 +192,8 @@ def _entry_key(name: str, namespace: str, folder_prefix: str, approval: str) -> 
     return key
 
 
-def _browse_objects(objects: ObsObjects, folder: str, cursor: str | None, approval: str) -> ObsFileListing:
-    if folder:
-        _relative(folder)
+def _browse_objects(objects: ObsObjects, folder: str, cursor: str | None, filebed: AdminFilebed) -> ObsFileListing:
     relative_prefix = f"{folder}/" if folder else ""
-    if cursor and not cursor.startswith(relative_prefix):
-        raise ValueError("分页游标与当前目录不匹配")
     body = objects.list_folder(folder, cursor, _OBS_PAGE_SIZE)
     namespace = objects.prefix + "/"
     folder_prefix = namespace + relative_prefix
@@ -211,12 +201,12 @@ def _browse_objects(objects: ObsObjects, folder: str, cursor: str | None, approv
     entries = []
     for item in body.commonPrefixs or []:
         raw_keys.append(item.prefix)
-        key = _entry_key(item.prefix, namespace, folder_prefix, approval)
+        key = _entry_key(item.prefix, namespace, folder_prefix, filebed)
         if key is not None and "/" not in key.removeprefix(relative_prefix):
             entries.append(ObsFileEntry(key=key, name=key.rsplit("/", 1)[-1], directory=True))
     for item in body.contents or []:
         raw_keys.append(item.key)
-        key = _entry_key(item.key, namespace, folder_prefix, approval)
+        key = _entry_key(item.key, namespace, folder_prefix, filebed)
         if key is not None and not item.key.endswith("/") and "/" not in key.removeprefix(relative_prefix):
             entries.append(ObsFileEntry(key=key, name=key.rsplit("/", 1)[-1], directory=False,
                                         size=item.size, modified=item.lastModified))
@@ -275,18 +265,57 @@ def _preview_object(objects: ObsObjects, key: str) -> ObsFilePreview:
 
 
 @contextmanager
-def _obs_read(message: str):
+def _obs_operation(message: str):
     try:
         yield
+    except FilebedConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except (CheckpointError, OSError) as exc:
         raise HTTPException(502, message) from exc
 
 
-def _import_object(root: Path, payload: ObsImport) -> None:
-    bucket, prefix, approval = _source_config()
-    key = _check_object_key(payload.key, approval)
+def _put_object(filebed: AdminFilebed, key: str, source: Path) -> None:
+    with filebed.open(timeout=60) as objects:
+        objects.put(key, source)
+
+
+async def _upload_object(request: Request, key: str, filebed: AdminFilebed) -> ObsUploadResult:
+    if not filebed.allow_upload:
+        raise HTTPException(403, "文件床上传未开启")
+    if not filebed.configured:
+        raise HTTPException(503, "文件床未配置")
+    relative = _check_object_key(key, filebed)
+    if "%" in relative or len(f"{filebed.prefix}/{relative}".encode()) > 1024:
+        raise HTTPException(400, "文件床对象路径无效")
+    if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/octet-stream":
+        raise HTTPException(415, "需要 application/octet-stream 请求体")
+    raw_length = request.headers.get("content-length")
+    if raw_length is not None and (not raw_length.isdecimal() or len(raw_length) > 20):
+        raise HTTPException(400, "上传文件为空或长度不符")
+    length = int(raw_length) if raw_length is not None else None
+    if length is not None and length > _MAX_UPLOAD:
+        raise HTTPException(413, "上传文件超过 500 MiB")
+    size = 0
+    digest = hashlib.sha256()
+    with tempfile.TemporaryDirectory(prefix="umeko-filebed-") as temporary:
+        source = Path(temporary) / "upload"
+        async with await open_file(source, "xb") as stream:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > _MAX_UPLOAD:
+                    raise HTTPException(413, "上传文件超过 500 MiB")
+                digest.update(chunk)
+                await stream.write(chunk)
+        if size == 0 or (length is not None and size != length):
+            raise HTTPException(400, "上传文件为空或长度不符")
+        await to_thread.run_sync(_put_object, filebed, relative, source)
+    return ObsUploadResult(key=relative, size=size, sha256=digest.hexdigest())
+
+
+def _import_object(root: Path, payload: ObsImport, filebed: AdminFilebed) -> None:
+    key = _check_object_key(payload.key, filebed)
     target = _path(root, payload.path)
     if target.exists():
         raise FileExistsError(payload.path)
@@ -294,8 +323,8 @@ def _import_object(root: Path, payload: ObsImport) -> None:
         raise FileNotFoundError(payload.path)
     with tempfile.TemporaryDirectory(prefix=".umeko-import-", dir=root) as temporary:
         staged = Path(temporary) / "object"
-        with staged.open("xb") as stream:
-            _objects(bucket, prefix).read(key, stream, _MAX_IMPORT)
+        with staged.open("xb") as stream, filebed.open() as objects:
+            objects.read(key, stream, _MAX_IMPORT)
         staged.rename(target)
 
 
@@ -313,11 +342,14 @@ def _digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _approval_sets(bucket: str, prefix: str, key: str) -> tuple[set[str], set[str]]:
+def _approval_sets(filebed: AdminFilebed) -> tuple[set[str], set[str]]:
+    key = filebed.sevenzip_approval
     if not key:
         raise HTTPException(503, "网页 7-Zip 启用未配置")
     content = io.BytesIO()
-    _objects(bucket, prefix).read(_relative(key), content, _MAX_APPROVAL)
+    relative = _relative(key)
+    with filebed.open() as objects:
+        objects.read(relative, content, _MAX_APPROVAL)
     try:
         manifest = json.loads(content.getvalue())
         if not isinstance(manifest, dict) or set(manifest) - {"binaries", "dlls"}:
@@ -331,12 +363,12 @@ def _approval_sets(bucket: str, prefix: str, key: str) -> tuple[set[str], set[st
     return set(binaries), set(dlls)
 
 
-def _install(root: Path, payload: InstallSevenZip) -> str:
+def _install(root: Path, payload: InstallSevenZip, filebed: AdminFilebed) -> str:
     binary = _path(root, payload.path)
     dll = _path(root, payload.dll) if payload.dll else None
     sha = _digest(binary)
     dll_sha = _digest(dll) if dll else None
-    binaries, dlls = _approval_sets(*_source_config())
+    binaries, dlls = _approval_sets(filebed)
     if sha not in binaries or (dll_sha and dll_sha not in dlls):
         raise HTTPException(403, "所选文件的 SHA-256 不在文件床发布者批准的清单中")
     install_seven_zip(binary, sha, dll=dll, dll_sha256=dll_sha)
@@ -363,6 +395,7 @@ def _validate_root(root: Path, skills: Path) -> None:
 
 def mount_admin_files(app, service) -> None:
     root = service.data_root / "ops-files"
+    filebed = service.admin_filebed
     instance = uuid4().hex
     app.state.files_instance = instance
     mutex = RLock()
@@ -388,6 +421,8 @@ def mount_admin_files(app, service) -> None:
             raise HTTPException(404, "文件或目录不存在") from exc
         except PermissionError as exc:
             raise HTTPException(403, "服务账户没有权限访问该文件") from exc
+        except FilebedConfigurationError as exc:
+            raise HTTPException(503, str(exc)) from exc
         except CheckpointError as exc:
             raise HTTPException(502, "文件床读取失败，请核对对象和访问权限") from exc
         except ValueError as exc:
@@ -408,7 +443,6 @@ def mount_admin_files(app, service) -> None:
                 raise FileNotFoundError(path)
             entries = _list_entries(directory)
         response.headers.update(_PRIVATE_HEADERS)
-        bucket, prefix, approval = _source_config()
         pinned = bool(os.getenv("SEVENZIP_PATH", "").strip())
         managed = False
         if not pinned:
@@ -417,8 +451,8 @@ def mount_admin_files(app, service) -> None:
             except ValueError:
                 pass
         return FileListing(instance=instance, cwd=path, directory=str(directory), entries=entries,
-                           obs_import=bool(bucket and prefix),
-                           sevenzip_install=bool(bucket and prefix and approval and not pinned),
+                           obs_import=filebed.configured, obs_upload=filebed.configured and filebed.allow_upload,
+                           sevenzip_install=bool(filebed.configured and filebed.sevenzip_approval and not pinned),
                            sevenzip_active=managed)
 
     @app.get(route + "/download", tags=tags, response_class=FileResponse)
@@ -435,9 +469,13 @@ def mount_admin_files(app, service) -> None:
         instance_id: InstanceId | None = Query(None, alias="instance"),
     ):
         check_instance(instance_id)
-        bucket, prefix, approval = _source_config()
-        with _obs_read("文件床目录读取失败，请核对 OBS 列举权限"):
-            listing = _browse_objects(_objects(bucket, prefix), folder, cursor, approval)
+        with _obs_operation("文件床目录读取失败，请核对 OBS 列举权限"):
+            if folder:
+                _relative(folder)
+            if cursor and not cursor.startswith(folder + "/" if folder else ""):
+                raise ValueError("分页游标与当前目录不匹配")
+            with filebed.open() as objects:
+                listing = _browse_objects(objects, folder, cursor, filebed)
         response.headers.update(_PRIVATE_HEADERS)
         return listing
 
@@ -446,11 +484,25 @@ def mount_admin_files(app, service) -> None:
         response: Response, key: RelativePath, instance_id: InstanceId | None = Query(None, alias="instance"),
     ):
         check_instance(instance_id)
-        bucket, prefix, approval = _source_config()
-        with _obs_read("文件床预览失败，请核对对象和读取权限"):
-            preview = _preview_object(_objects(bucket, prefix), _check_object_key(key, approval))
+        with _obs_operation("文件床预览失败，请核对对象和读取权限"):
+            relative = _check_object_key(key, filebed)
+            with filebed.open() as objects:
+                preview = _preview_object(objects, relative)
         response.headers.update(_PRIVATE_HEADERS)
         return preview
+
+    # 内网若复用宿主上传路由，务必先验证发布权限，限定到此运维前缀，禁止写入两份批准清单。
+    # 桶、前缀和密钥只由部署方提供。此入口使用独立的管理员登录态，不能挂到匿名静态资源路由。
+    @app.put(route + "/obs/{key:path}", tags=tags, openapi_extra={"requestBody": {
+        "required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+    }})
+    async def upload_filebed_object(key: RelativePath, request: Request, response: Response) -> ObsUploadResult:
+        with _obs_operation("文件床上传失败，请核对写入权限和临时磁盘空间"):
+            result = await _upload_object(request, key, filebed)
+        response.headers.update(_PRIVATE_HEADERS)
+        logger.info("OBS upload by %s, instance=%s, bytes=%d, sha256=%s",
+                    request.state.admin["id"], instance, result.size, result.sha256)
+        return result
 
     @app.post(route + "/operation", tags=tags, status_code=204, dependencies=json_only)
     def operate_server_file(payload: FileOperation, request: Request):
@@ -461,12 +513,12 @@ def mount_admin_files(app, service) -> None:
     @app.post(route + "/import-obs", tags=tags, status_code=204, dependencies=json_only)
     def import_server_file(payload: ObsImport, request: Request):
         with locked(payload.instance):
-            _import_object(root, payload)
+            _import_object(root, payload, filebed)
         logger.info("Server file imported from OBS by %s, instance=%s", request.state.admin["id"], instance)
 
     @app.post(route + "/sevenzip", tags=tags, dependencies=json_only)
     def install_server_sevenzip(payload: InstallSevenZip, request: Request) -> dict[str, str]:
         with locked(payload.instance):
-            sha = _install(root, payload)
+            sha = _install(root, payload, filebed)
         logger.info("Managed 7-Zip activated by %s, instance=%s, sha256=%s", request.state.admin["id"], instance, sha)
         return {"sha256": sha}

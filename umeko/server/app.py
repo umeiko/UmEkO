@@ -15,6 +15,7 @@ from umeko.startup_diagnostics import StartupCleanupFailed, current_journal, sta
 from umeko import __version__
 from umeko.config import Settings, normalize_base_path
 from umeko.host.profile import CLOUD_PROFILE, Profile
+from umeko.host.filebed import AdminFilebed
 from umeko.host.obs_checkpoints import CheckpointError, ObsObjects, TaskInputs
 from umeko.host.service import AgentService, SessionState, SessionWorkspaceBusy
 from umeko.host.storage import Store
@@ -146,6 +147,7 @@ def create_app(
     command_runner=None,
     *,
     object_store=None,
+    admin_filebed: AdminFilebed | None = None,
     operations_logs=None,
 ) -> FastAPI:
     operations_logs = operations_logs or OperationsLogs.from_environment()
@@ -220,6 +222,8 @@ def create_app(
     service = AgentService(
         settings, data_root, workspace_root=workspace_root, store=store,
         profile=profile, command_runner=command_runner, object_store=object_store,
+        # 内网宿主在此注入独立运维前缀和凭据回调。管理面直接复用同一 service。
+        admin_filebed=admin_filebed,
     )
 
     @app.exception_handler(SessionWorkspaceBusy)

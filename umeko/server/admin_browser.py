@@ -13,8 +13,8 @@ from fastapi import BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from umeko.config import Settings, apply_overrides
-from umeko.host.browser_runtime import approval_key, approved_digest, browser_roots, resolve_browser, validate_source
-from umeko.server.admin_files import _json_mutation, _source_config
+from umeko.host.browser_runtime import approved_digest, browser_roots, resolve_browser, validate_source
+from umeko.server.admin_files import _json_mutation
 from umeko.skills.browser import BrowserSession
 
 logger = logging.getLogger(__name__)
@@ -53,8 +53,8 @@ class BrowserProbe(BaseModel):
 
 def _candidate(service, payload: BrowserConfig) -> Settings:
     path, key = payload.executable_path, payload.obs_key
-    validate_source(key, path, service.data_root)
-    digest = approved_digest(key) if key and payload.enabled else ""
+    validate_source(key, path, service.data_root, service.admin_filebed)
+    digest = approved_digest(key, service.admin_filebed) if key and payload.enabled else ""
     return replace(service.settings, browser_enabled=payload.enabled, browser_executable_path=path,
                    browser_obs_key=key, browser_sha256=digest)
 
@@ -63,7 +63,7 @@ def _run_probe(service, payload, probe, slot):
     try:
         candidate = _candidate(service, payload.model_copy(update={"enabled": True}))
         probe.sha256 = candidate.browser_sha256
-        path = resolve_browser(candidate, service.data_root)
+        path = resolve_browser(candidate, service.data_root, filebed=service.admin_filebed)
         probe.executable_path = path or ""
         session = BrowserSession(service.data_root, candidate.download,
                                  sandbox=candidate.browser_sandbox, executable=lambda: path)
@@ -96,11 +96,11 @@ def mount_admin_browser(app, service) -> None:
     def browser_settings(response: Response) -> BrowserSettings:
         response.headers["Cache-Control"] = "no-store"
         current = apply_overrides(service.settings, service.store.config())
-        bucket, prefix, _ = _source_config()
+        filebed = service.admin_filebed
         return BrowserSettings(
             instance=instance, enabled=current.browser_enabled, sandbox=current.browser_sandbox,
             executable_path=current.browser_executable_path, obs_key=current.browser_obs_key,
-            sha256=current.browser_sha256, filebed_configured=bool(bucket and prefix), approval_key=approval_key(),
+            sha256=current.browser_sha256, filebed_configured=filebed.configured, approval_key=filebed.browser_approval,
             allowed_directories=[str(path) for path in browser_roots()],
             dependencies_installed=all(find_spec(name) is not None for name in ("playwright", "cryptography")),
         )

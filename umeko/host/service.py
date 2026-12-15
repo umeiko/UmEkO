@@ -33,6 +33,7 @@ from umeko.session import Session
 from umeko.tree import TreeNode, TreeBudget, build_tree, compile_filter
 from umeko.host.profile import CLOUD_PROFILE, Profile
 from umeko.host.browser_runtime import resolve_browser
+from umeko.host.filebed import AdminFilebed
 from umeko.skillpacks import parse_skill_pack_text, skill_packs_dir
 from umeko.skill_layout import checked, copy_package, entry_path, entries, file_metadata, migrate_library, slug
 from umeko.skill_security import ScriptTrust, guard_skill_write, protected_name
@@ -126,8 +127,10 @@ class AgentService:
         command_runner=None,
         *,
         object_store=None,
+        admin_filebed: AdminFilebed | None = None,
     ):
         self._base_settings = deployment_defaults(settings)
+        self.admin_filebed = (admin_filebed or AdminFilebed.from_environment()).separate_from(object_store)
         self.profile = profile
         # run_command 工具后端（CommandRunner 协议）；云场景必须保持 None
         self._command_runner = command_runner if profile.allow_command else None
@@ -646,7 +649,7 @@ class AgentService:
         tool_access = self.store.effective_tool_names(user_id)
         browser_executable = None
         if effective.browser_obs_key or effective.browser_executable_path:
-            browser_executable = partial(resolve_browser, effective, self.data_root)
+            browser_executable = partial(resolve_browser, effective, self.data_root, filebed=self.admin_filebed)
         agent = UmekoAgent(
             effective,
             session,

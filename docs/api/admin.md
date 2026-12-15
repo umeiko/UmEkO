@@ -18,6 +18,14 @@
 
 以下所有 `/admin/v1/...` 都要求管理员角色。完整输入模型与路由见[管理完整参考](reference-admin.md)。
 
+## 运维文件床上传
+
+读取 `GET /admin/v1/server-files` 的 `obs_import` 和 `obs_upload`。开启上传后，向
+`PUT /admin/v1/server-files/obs/{key}` 发送 `application/octet-stream` 原始文件，
+例如相对路径 `releases/v2/package.zip`。最大 500 MiB，禁止空文件和批准清单。同名对象会覆盖。
+返回 `key`、`size` 和 `sha256`，供发布者核对。路径只含管理前缀，不附加桶名和运维前缀。
+详见[文件床部署与授权](../deployment.md#admin-filebed)。
+
 ## AI 管理与在线接口规范 {#admin-automation}
 
 管理登录页和控制台顶部提供“使用AI来配置”。点击后打开指导弹窗，说明如何把提示词交给本地 Agent，并提供预览、复制提示词和完整 Skill.zip 下载。提示词使用浏览器实际访问的管理域名与服务端注入的 `UMEKO_ADMIN_BASE_PATH`，不读取用户服务的 `UMEKO_PUBLIC_URL` 或上游 Provider 地址，也不包含密码、Cookie、模型密钥。没有新增端口，所有管理请求仍经过现有管理员身份校验。

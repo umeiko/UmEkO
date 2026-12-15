@@ -70,6 +70,20 @@ GET agents 会返回模型/技能选项与完整智能体列表。智能体 PUT 
 
 409 表示版本变化，必须重新读取并核对变更。不能删除 `skill_trust`、清空摘要、重签用户副本或关闭校验。旧会话不自动更新；撤销后再批准也不复活旧授权。Python 测试接口的请求为 `{"args":"{}","timeout":10}`，args 是 JSON 字符串，测试需整包受保护文件获准，且不构成沙箱。
 
+<a id="filebed"></a>
+
+## 运维文件床
+
+从 `GET /admin/v1/server-files` 确认 `obs_import`、`obs_upload`。部署方开启写入并授权上传后可运行
+
+```sh
+python scripts/admin_api.py PUT /admin/v1/server-files/obs/releases/v2/package.zip --upload-file package.zip
+```
+
+对象名相对运维前缀，同名会覆盖。一次上传一个非空文件，最大 500 MiB。用本地文件的 SHA-256
+核对返回的 `sha256` 和 `size`。超时先核对对象，不自动重试。批准清单由受信任的发布者独立维护。
+上传后按需使用 `GET /admin/v1/server-files/obs/preview?key=...` 或浏览器的测试启动接口。
+
 ## 回读与错误
 
 204 无响应体，客户端应当作成功；HTTP 200 也可能包含批量逐项失败或脚本业务错误。任务 completed 不代表业务检查通过，必须读结果和限制。

@@ -135,6 +135,10 @@ def configure_filebed_fixture():
     class Filebed:
         prefix = "browser-fixture"
 
+        @staticmethod
+        def put(key, source):
+            content[key] = source.read_bytes()
+
         def list_folder(self, folder, marker, limit):
             folders = [] if folder else [SimpleNamespace(prefix=self.prefix + "/releases/")]
             files = [
@@ -157,6 +161,7 @@ def configure_filebed_fixture():
 
     os.environ["UMEKO_ADMIN_FILES_OBS_BUCKET"] = "synthetic-filebed"
     os.environ["UMEKO_ADMIN_FILES_OBS_PREFIX"] = "browser-fixture"
+    os.environ["UMEKO_ADMIN_FILES_OBS_UPLOAD"] = "true"
     os.environ["UMEKO_ADMIN_BROWSER_APPROVAL_KEY"] = "browser-approved.json"
     ObsObjects.configured = staticmethod(lambda **options: Filebed())
 

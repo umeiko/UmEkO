@@ -6,7 +6,7 @@ import { useAdminI18n } from '../../shared/adminI18n.js';
 import { api, notify } from '../state.js';
 import ObsFileBrowser from './ObsFileBrowser.vue';
 
-const props = defineProps({ modelValue: Boolean });
+const props = defineProps({ modelValue: Boolean, allowUpload: Boolean });
 const emit = defineEmits(['update:modelValue']);
 const { tr } = useAdminI18n();
 const endpoint = '/admin/v1/browser';
@@ -231,7 +231,13 @@ watch(
       </button>
     </template>
   </UiModal>
-  <ObsFileBrowser v-if="picking" v-model="picking" pick-only @picked="objectKey = $event" />
+  <ObsFileBrowser
+    v-if="picking"
+    v-model="picking"
+    pick-only
+    :allow-upload="allowUpload"
+    @picked="objectKey = $event"
+  />
 </template>
 
 <style scoped>

@@ -104,6 +104,12 @@ python scripts/docker/smoke.py umeko:check --commit "$(git rev-parse HEAD)"
   单机 Compose 里的命名卷只在本机有效。运维文件床可单独启用，不能让不同实例共享工作区。
   [无共享卷 OBS 模式](obs-replica-checkpoints.md) 目前只供隔离环境验证，需要空库和独立对象前缀。
 
+## 复用宿主的文件床
+
+独立容器在部署平台注入 `UMEKO_OBS_*` 和独立的 `UMEKO_ADMIN_FILES_OBS_PREFIX`，
+可复用当前环境的桶。若由宿主 Python 服务挂载子应用，直接传入存储配置与取凭据的函数。
+两种方式的接入示例、授权边界和验收步骤见[运维文件床](deployment.md#admin-filebed)。
+
 ## 运行时配置 Chrome
 
 默认 Debian 镜像已装原生 7-Zip、中文字体和 Chromium 系统库。RPM 镜像需要按实际软件源补齐字体和
