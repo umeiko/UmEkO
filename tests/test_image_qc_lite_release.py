@@ -22,6 +22,7 @@ from umeko.server.admin import create_admin_app
 ROOT = Path(__file__).resolve().parents[1]
 PACK = "doc-image-qc-lite"
 SCRIPT = "image_spec.py"
+EVIDENCE = "screenshot_evidence.py"
 RELEASE_SOURCE = ROOT / "skillhub" / PACK
 
 
@@ -54,12 +55,28 @@ def test_lite_s2_distinguishes_ambiguous_optional_steps_from_explicit_conflicts(
     assert "正文明确「可选」，其余步骤也一致，可判 PASS" in rules
 
 
+def test_lite_screenshot_grading_is_consistent_across_entry_and_agent():
+    instructions = (RELEASE_SOURCE / "SKILL.md").read_text(encoding="utf-8")
+    agent = json.loads((RELEASE_SOURCE / "agent-definition.json").read_text(encoding="utf-8"))
+    for prompt in (instructions, agent["system_prompt"]):
+        assert "任何疑点至少报 WARN" in prompt
+    checks = instructions.split("### C1 / U3", 1)[1].split("### S2", 1)[0]
+    assert "每次只给 `image_reasoning` 一张图" in checks
+    assert "禁止透露正文预期" in checks and "第三次独立转录" in checks
+    assert "曾冲突即保留至少 WARN" in checks and "中低置信度不得判通过" in checks
+    assert "提示图标且无对应截图" in checks and "页签可见不等于已激活" in checks
+    assert "逐字符比较" in checks and "单复数" in checks
+    assert "不得用某个命中项替代其余项" in checks
+    assert "场景不符 FAIL 和扩展名无法确认 WARN" in instructions
+
+
 def upload_skill(admin, prefix):
     content = (RELEASE_SOURCE / "SKILL.md").read_text(encoding="utf-8")
     for route in ("skill-source", "default-skills"):
         admin.put(f"{prefix}/admin/v1/{route}/{PACK}.md", json={"content": content}).raise_for_status()
-    script = (RELEASE_SOURCE / "scripts" / SCRIPT).read_text(encoding="utf-8")
-    admin.put(f"{prefix}/admin/v1/skill-scripts/{PACK}/{SCRIPT}", json={"content": script}).raise_for_status()
+    for name in (SCRIPT, EVIDENCE):
+        script = (RELEASE_SOURCE / "scripts" / name).read_text(encoding="utf-8")
+        admin.put(f"{prefix}/admin/v1/skill-scripts/{PACK}/{name}", json={"content": script}).raise_for_status()
     profile = json.loads((RELEASE_SOURCE / "agent-definition.json").read_text(encoding="utf-8"))
     admin.post(f"{prefix}/admin/v1/agents", json=profile).raise_for_status()
     return profile
@@ -69,6 +86,9 @@ def lite_chat(agent, prompt, images=None):
     assert agent._session.allowed_skill_packs == {PACK}
     skill = agent._skills["use_skill"].handler(name=PACK)
     assert "图文图片质检 Lite" in skill
+    assert "有疑点至少报 WARN" in skill
+    assert "三次不同" in skill and "两次独立识别" in skill
+    assert "保留所有具体疑点" in skill and EVIDENCE in skill
     assert "从图找文，再从文找图" in skill
     assert "必选性或适用条件对不清" in skill
     assert "图例原文" in skill and "填充色" in skill
@@ -90,6 +110,14 @@ def lite_chat(agent, prompt, images=None):
             "status": "WARN", "width": 1600, "height": 800, "pixels": 1280000, "exceeded": ["max_edge"],
         }
         assert invalid["status"] == "NA"
+        view = json.loads(agent._skills["run_skill_script"].handler(
+            pack=PACK, script=EVIDENCE,
+            args='{"image_path":"attachments/source.img","box":[0,0,40,20],"scale":4}',
+        ))
+        assert view["size"] == [160, 80]
+        assert view["view"].startswith("workspace/qc-view-")
+        removed = agent._skills["file_operate"].handler(operation="rm", path=view["view"])
+        assert "已删除" in removed and not (agent._output_root / view["view"]).exists()
         text = "C4 WARN：原图 1600×800，长边超过 800 px"
     assert original.read_bytes() == before
     assert not list((agent._output_root / "generate").iterdir())
@@ -143,7 +171,8 @@ def test_lite_release_upload_script_gate_and_text_delivery(machine_server, monke
         endpoint = base.rsplit("/agent/", 1)[0] + f"/agent/{profile['slug']}"
         token = principal["token"]
         asyncio.run(call_a2a(endpoint, token, profile, fixture.getvalue(), "SCRIPT_TRUST_REJECTED"))
-        trust = f"{prefix}/admin/v1/skill-security/{PACK}/scripts/{SCRIPT}"
-        current = admin.get(trust).raise_for_status().json()["current"]["sha256"]
-        assert admin.post(trust, json={"sha256": current}).raise_for_status().json()["trusted"]
+        for name in (SCRIPT, EVIDENCE):
+            trust = f"{prefix}/admin/v1/skill-security/{PACK}/scripts/{name}"
+            current = admin.get(trust).raise_for_status().json()["current"]["sha256"]
+            assert admin.post(trust, json={"sha256": current}).raise_for_status().json()["trusted"]
         asyncio.run(call_a2a(endpoint, token, profile, fixture.getvalue(), "C4 WARN：原图 1600×800，长边超过 800 px"))

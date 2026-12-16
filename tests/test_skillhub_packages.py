@@ -88,10 +88,14 @@ def test_checked_in_qc_releases_match_builtins_and_agent_definition(tmp_path):
     with zipfile.ZipFile(archives["doc-image-qc"]) as full, zipfile.ZipFile(archives["doc-image-qc-lite"]) as lite:
         profile = json.loads(lite.read("agent-definition.json"))
         assert profile["skill_names"] == ["doc-image-qc-lite.md"]
+        assert profile["version"] == packager.validate_entry(lite.read("SKILL.md").decode())["version"]
+        assert lite.read("scripts/screenshot_evidence.py") == (
+            REPO / "skillhub/doc-image-qc-lite/scripts/screenshot_evidence.py"
+        ).read_bytes()
         for archive in (full, lite):
             fields = packager.validate_entry(archive.read("SKILL.md").decode())
             manifest = json.loads(archive.read("package-manifest.json"))
-            assert fields["version"] == manifest["version"] == profile["version"]
+            assert fields["version"] == manifest["version"]
         source = BUILTINS / "doc-image-qc"
         original = (source / "SKILL.md").read_text(encoding="utf-8")
         assert packager.entry_parts(original)[1].strip() in full.read("SKILL.md").decode()

@@ -5,7 +5,7 @@
 | ZIP | 技能 | 随包资源 |
 | --- | --- | --- |
 | `doc-image-qc.zip` | 单图／多图、Markdown 文档和压缩包图文质检 | 完整检查规范、HTML/JSON/ZIP 离线报告脚本 |
-| `doc-image-qc-lite.zip` | 轻量图文质检，同样核对 18 项，直接回复结论 | 只读图片规格脚本、智能体定义 |
+| `doc-image-qc-lite.zip` | 轻量图文质检，同样核对 18 项，直接回复结论 | 图片规格脚本、可选的截图取证脚本、智能体定义 |
 | `drawio-flowchart.zip` | 简明流程图与分层架构图 | 完整原始默认 style、两类绘图规范、XML 校验与布局内核、委派及生成脚本 |
 | `image-reasoning.zip` | 单图或最多 5 张图片的开放式问答 | 几何解题、跨图比较、因果推理及场景线索分析指引 |
 
@@ -17,6 +17,12 @@
 Docker 构建文件及无模型验收脚本，并明确返回缺少渲染器、导出失败和超时诊断。
 建议下载带版本号的 `drawio-flowchart-1.0.2.zip`。Linux 详细说明位于
 [linux-deployment.md](drawio-flowchart/drawio-flowchart/linux-deployment.md)。
+
+## 图像质检 Lite v1.0.3
+
+本仓库中的 Lite 快照已更新。截图和操作步骤逐一对照，关键文字独立转录两次，有疑点至少报 WARN，明确不符报 FAIL。
+可单独更新技能正文。可选的 `screenshot_evidence.py` 支持从已解包的 Word 文档定位截图和局部放大，上传后须在管理员技能库批准。
+升级及验收见 [Lite 安装与判例](doc-image-qc-lite/README.md)。下方 v1.0.2 的流程图规则继续有效。
 
 ## 图像质检 v1.0.2
 
