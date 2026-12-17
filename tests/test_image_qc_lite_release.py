@@ -70,6 +70,17 @@ def test_lite_screenshot_grading_is_consistent_across_entry_and_agent():
     assert "场景不符 FAIL 和扩展名无法确认 WARN" in instructions
 
 
+def test_lite_password_help_compares_constraints_not_literal_wording():
+    text = (RELEASE_SOURCE / "SKILL.md").read_text(encoding="utf-8")
+    rules = text.split("密码提示按实际约束比对。", 1)[1].split("\n\n", 1)[0]
+    assert "密码帮助按 U7 判定" in text
+    assert "范围相同时" in rules and "仅支持/可以包含" in rules and "字母/大小写字母" in rules
+    assert "按集合比" in rules and "忽略顺序" in rules and "括号无需配对" in rules
+    assert "符号模糊、转录冲突或范围不明只报 WARN" in rules
+    assert "仅确证允许范围、必含类别或长度限制矛盾才报 FAIL" in rules
+    assert "禁止投票" in text and "含竖线的字符集用表外代码块" in text
+
+
 def upload_skill(admin, prefix):
     content = (RELEASE_SOURCE / "SKILL.md").read_text(encoding="utf-8")
     for route in ("skill-source", "default-skills"):

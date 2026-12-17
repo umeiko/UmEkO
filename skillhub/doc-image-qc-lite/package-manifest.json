@@ -1,19 +1,19 @@
 {
   "name": "doc-image-qc-lite",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "source_files_sha256": {
-    "doc-image-qc-lite/agent-definition.json": "ef7e58d0075d95f93a8053f61c1e08963dc26093bbefce8efcadb54deba34607",
-    "doc-image-qc-lite/README.md": "1d9ea49d6fa0dad0243a69554c2379de848fd3f855deff0dfaca4db45e7faf0f",
+    "doc-image-qc-lite/agent-definition.json": "fcf40b32d0a30146b8b638980807f309ffb9d51edb7d771c481f01df4a88b18b",
+    "doc-image-qc-lite/README.md": "4951969a4a32c5b99d2cbca02c1a352b51204acb849c6f7cb87538f16490d104",
     "doc-image-qc-lite/scripts/image_spec.py": "4cf11654364632e22413490964f5eec213d57794fea03dee67a20996ec79100b",
     "doc-image-qc-lite/scripts/screenshot_evidence.py": "4b7d9df88ddbd43adfae5039600fff43c7ce0866e7c51321b97d39927c3deaf9",
-    "doc-image-qc-lite/SKILL.md": "c1d125e6fdd037736eaa3b6d28ffa29a1ec7eb4f328070045a7266ab36c1dc98"
+    "doc-image-qc-lite/SKILL.md": "6e14ea020d00b0acb0a413901bd1a5c0337c5fb84c04ac1a38f5d36acfabaa99"
   },
   "adaptations": [],
   "files_sha256": {
-    "agent-definition.json": "ef7e58d0075d95f93a8053f61c1e08963dc26093bbefce8efcadb54deba34607",
-    "README.md": "1d9ea49d6fa0dad0243a69554c2379de848fd3f855deff0dfaca4db45e7faf0f",
+    "agent-definition.json": "fcf40b32d0a30146b8b638980807f309ffb9d51edb7d771c481f01df4a88b18b",
+    "README.md": "4951969a4a32c5b99d2cbca02c1a352b51204acb849c6f7cb87538f16490d104",
     "scripts/image_spec.py": "4cf11654364632e22413490964f5eec213d57794fea03dee67a20996ec79100b",
     "scripts/screenshot_evidence.py": "4b7d9df88ddbd43adfae5039600fff43c7ce0866e7c51321b97d39927c3deaf9",
-    "SKILL.md": "c1d125e6fdd037736eaa3b6d28ffa29a1ec7eb4f328070045a7266ab36c1dc98"
+    "SKILL.md": "6e14ea020d00b0acb0a413901bd1a5c0337c5fb84c04ac1a38f5d36acfabaa99"
   }
 }
